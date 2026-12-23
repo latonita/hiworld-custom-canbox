@@ -710,6 +710,8 @@ drives (byte map, "Derived values"); it replaces an earlier `/160`.
 nothing derived from it (§10.7). The reference implementation of the same
 integration on another device is `jeep-carputer/core/Trip.h`.
 
+> **Divisor correction (CAN-B decode, 2026-11-04).** Measured against live PCM KWP `212B` Fuel Consumption on an OBD cross-reference drive, `L/h = Q / 128` (ratio 127-128.5 from idle to 30 L/h, r = 0.999; injection volume x rpm gives the same). The `/160` used in this section under-reads by 20 %. This section, its test vectors and the firmware still use `/160`: that is a design decision for the owner and is unchanged here. Source: `jeep-can-b-logs/CAN-ID-byte-map.md`, `1A7`.
+
 Resolution of 0.1 L/h doubles as the deadband, by the same reasoning as volts at
 0.1 V: the payload cannot change on sub-resolution noise, so it claims a TX slot
 only when a human-visible digit moves. Full scale is `0xFFFE` = 6553.4 L/h; the

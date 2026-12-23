@@ -51,21 +51,56 @@ intact was the whole constraint — lose it and the box can never take a radio u
 
 ## 1. What I had, and what I wanted
 
-I started with a handful of `.iap` update files and a board that flashes them. The bootloader
-that does the flashing was the target, for two reasons: I wanted to understand the update
-mechanism fully, and I wanted the option to build my own firmware later — all of which needs the
-loader. But it isn't in any update file, and (spoiler) it can't be read off the chip directly.
+This board isn't a curiosity — I'm **rebuilding its firmware from scratch** (a faithful Jeep build
+plus a Mercedes-emulation build for a richer gauge screen). That is what makes the bootloader
+matter. An installed box only ever takes new firmware *through its own IAP bootloader, over the
+radio's UART* — there is no other path once it's in the dash. That 8 KB loader at `0x08000000` is
+the single point of failure: it's in **none** of the update files, and the documented way to lift
+RDP (a mass-erase) would destroy the only copy. Lose it and the box can never be re-flashed again.
 
-So the job split into two halves: **(a)** understand the `.iap` format well enough to author my
-own valid images, and **(b)** find a way to make the chip hand me the locked bootloader without
-destroying it.
+So before writing a line of my own firmware, two things had to come first:
+
+- **(a) Author valid `.iap` images** — reverse the update container well enough that the stock
+  bootloader accepts an image I built.
+- **(b) Recover and understand the bootloader itself** — not just to keep a safety copy, but
+  because my rebuilt firmware has to satisfy *its* entry contract: the reset veneer it calls at
+  `0x08002202`, the fact that it never relocates `VTOR` from `0x08000000`, and the valid-app
+  marker it checks at `0x08001800`. Those are the exact constraints my `crt0.S` is written
+  against — and I couldn't see them without the loader in hand.
+
+Two halves, then: **(a)** the format, and **(b)** making the chip hand me the locked bootloader
+without destroying it.
 
 ---
 
 ## 2. Reverse-engineering the `.iap` format
 
-Before touching the chip, I worked out the container from the files alone. It's simple once you
-see it:
+Before touching the chip, I worked out the container from the files alone — no device needed,
+just a corpus of update files and a hex editor.
+
+**How it came apart.** I had nine sample `.iap` files across several boxes (`H1N4`, `H1H2`,
+`H1W0`, `H1F8` parts). The structure fell out in three steps:
+
+1. **Every file size is a multiple of 136.** That alone says fixed-length records and no global
+   header — split on 136 and look at the columns.
+2. **The last 8 bytes of each record spoke for themselves.** Laid out as a grid, one `u16`
+   counts `1, 2, 3, …`, the next byte ramps `0 → 100`, and a flag byte is `1` only on the final
+   record — a sequence number, a percent-complete, a last-record marker. The remaining `u32`
+   changed with the data: a checksum, which turned out to be the record summed as 33 little-endian
+   32-bit words, mod 2³².
+3. **Record 0 doesn't fit that shape.** Its first 12 bytes are *identical in every file* (the
+   universal magic); bytes `[12:16]` track the box model; and the 4 bytes sitting exactly where
+   data records keep their checksum are something else — the key (more on that next).
+
+**Cracking the payload** was the only real trick. The decoded bytes are a Cortex-M image, and
+firmware images are full of **constant runs** — zero-filled gaps, `0xFF` padding. Wherever the
+plaintext is constant, `cipher[i] − i` is constant *within each `i mod 4` lane*, so a single flat
+stretch hands you the 4-byte key directly; from there `plain[i] = (cipher[i] − i − key[i&3]) &
+0xFF`. Decode a whole file with it and the proof is instant: a clean Cortex-M layout, with the
+ASCII part string (`H1N4JPF20A-220524`) sitting in plain sight. The key I'd spotted in record 0
+`[132:136]` matched — confirming what that field was.
+
+The format, in full:
 
 - The file is **N records of exactly 136 bytes** (`128` data + an `8`-byte trailer). No global
   header.
@@ -108,9 +143,13 @@ pyocd list
 pyocd commander -t cortex_m
 ```
 
-**Gotcha — the debug clock sleeps.** The N32L40x gates its debug clock when the core is idle, so
-SWD starts returning `No ACK` within a minute. Catch it right after a reset and keep the clock
-alive by writing **`DBGMCU_CR` (`0xE0042004`) = 0x7**. Then:
+**Gotcha — low-power modes drop the debug link.** This is documented behaviour, not a quirk
+(N32L40x User Manual V2.6.0, §28 "Debug support", "Low-power mode debug support"): when the core
+enters SLEEP/STOP/STANDBY, FCLK/HCLK stop and the SWD connection is lost, so an idle box returns
+`No ACK` within a minute. The fix is the one the manual prescribes — set the `DBG_CTRL` low-power
+bits so FCLK/HCLK keep running: write **`DBG_CTRL` (the STM32-alias name is `DBGMCU_CR`; base
+`0xE0042000` + offset `0x04` = `0xE0042004`) = 0x7** (`STDBY|STOP|SLEEP`). Catch the box right
+after a reset, before it next idles. Then:
 
 ```
 read32 0xE000ED00 -> 0x410FC241   # CPUID: Cortex-M4 r0p1
@@ -183,6 +222,11 @@ box   -> 'B' then 'S'           send me the next record
 loop  -> host sends one 136-byte record per 'S'   (record 0 header, then data)
 box   -> 'E' after the last record; 'R' = reject (bad magic/checksum, no retransmission)
 ```
+
+The timing is comfortable. `U` lands ~120 ms after the nRST release; if nothing answers, the
+bootloader gives up at ~788 ms with `E` and jumps straight to the app — a **~0.67 s window**,
+trivially wide for a USB-serial responder. Answer it and `B`+`S` come back within the same read.
+The window opens on every boot, so the Pico's nRST line gives a hands-free cold entry each time.
 
 A verification trick made each stage checkable without a CAN bus: at startup the application
 copies its own version string into SRAM (`0x20001B86`), and **SRAM is readable over SWD** even

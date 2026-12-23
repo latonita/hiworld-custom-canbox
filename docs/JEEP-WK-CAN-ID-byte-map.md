@@ -19,42 +19,412 @@ wake-up/key-off. It is not a maximum physical reading.
 
 ## Vehicle, controls and measurements
 
-| CAN ID | DLC / period | Byte and bit meaning | Confidence |
+One table per ID: one row per byte (or per multi-byte field), one row per bit
+for bitfields. `b0` is the first data byte; multi-byte fields are big-endian
+unless stated. Evidence and history are in the notes under each table.
+
+### `000` — ignition / key state
+DLC 6 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
 |---|---|---|---|
-| `000` | 6 / 100 ms | `b0` ignition state: `00` wake/uninitialised, `01` off, `63` ACC, `85` ignition ON/running, `A9` crank. `b1..b5=00`. | **Confirmed** |
-| `002` | 8 / 50 ms | `b0:b1` engine RPM, 1 rpm/count. `b2:b3` speed, raw/128 km/h. `b4:b5` wheel/distance pulse counter 1. `b6:b7` counter 2. Counters are rolling unsigned 16-bit values, about 25 counts/m. All `FF` = unavailable/engine off. They are distance pulses, **not wheel angles**. | **Confirmed** |
-| `003` | 7 / ~450 ms | `b0` normally `00`; **`bit2`/`+04` = ESP/stability control switched off** (`04 21 80 01 50 FF 00` = Park with ESP off, 2026-10-13 stationary switch test). `b1` unknown (`00/01/05/0D/20/21` observed; constant `21` throughout the 2026-10-13 test). `b2` lever bitfield over a fixed `0x80`: `80=P`, `81=R`, `82=N`, `84=D` — **every AutoStick manual range also reads `84`**, so `b2` alone cannot separate D from a limited range. `b3 bit0` brake switch (`01` for the whole stationary shift test, foot on the brake). `b4` redundant PRNDL and the one byte that resolves the manual ranges — it is the **ASCII code of the character the cluster displays**: `50='P'`, `52='R'`, `4E='N'`, `44='D'`, `34='4'`, `33='3'`, `32='2'`, `31='1'` (AutoStick upper-limit ranges). `b5` normally `FF`. `b6 bit3` 4WD lever pulled; other bits unknown. | Gear/brake/4WD and ESP-off **confirmed**; `b4` ASCII encoding **confirmed**; `b1` unknown |
-| `006` | 7 / 100 ms | `b0`: `00` key-off, `18` no indicator, `19` left, `1A` right, `1B` hazard; `38` also observed with an extra unknown bit. `b1..b6` are not decoded; common payloads include `22 04 00 00 02 58`, while the 2026 capture also has different `b1/b3/b4/b5` values. | Indicator byte **confirmed** |
-| `013` | 5 / 500 ms | `b0 bit7` data-valid/module-awake; `b0 bit3=1` driver belt unbuckled. `b1=00`. `b2` door-ajar bits: bit0/`01` FL, bit1/`02` FR, bit2/`04` RR, bit3/`08` RL, bit4/`10` hatch; bits add. `b3:b4=49 99`. | **Confirmed** |
-| `014` | 7 / 100 ms | `b0:b1:b2` 24-bit odometer, 0.1 km/count; `FFFFFF` unavailable. `b3=FF`. `b4:b5` **outside air temperature**, u16 big-endian, `°C = raw × 0.01 − 40`; `FFFF` unavailable (bus waking / module not ready). Example `17 3E` = 5950 = 19.50 °C, cluster showed 19. It is the value the cluster displays: already filtered by the car (follows the sensor while driving, blocks rises when slow or stopped). `b6` fuel gauge level (user report). *(Earlier notes read `b4` alone as whole °C: that is only the high byte and is wrong by up to 2.5 °C.)* | Odometer **confirmed**; outside temp **verified on the car** (user); `b6` unverified here |
-| `015` | 6 / 100 ms | `b0` unknown temperature-like channel. `b1` battery/charging voltage in 0.1 V/count: `125` = 12.5 V key-on, `103` = 10.3 V cranking, `143–146` = 14.3–14.6 V running, and `126` = 12.6 V immediately after key-off. `b2` fast air-temperature channel, probably intake/charge air; its observed positive values read plausibly as raw °C, but identity and negative encoding are unconfirmed. `b3=FF`, `b4:b5=00`. | Voltage **confirmed/high confidence**; `b2` candidate; `b0` unknown |
-| `01B` | 8 / ~100 ms | `b0` multiplex index `00/01/02`; `b1..b7` are seven ASCII VIN characters for that index. Concatenate the three indexed chunks and discard padding to obtain `1J8HCE8M45Yxxxxxx`. Index `03` with zeros appears during boot. | **Confirmed** |
-| `02C` | 6 / ~500 ms in 2026 (~600 ms older captures) | `b0` engine-related analog strongly correlated with RPM (`r≈0.95`), possibly oil pressure or load. `b1` coolant temperature, `raw - 40` °C: the 2026 cold drive rises smoothly `68→132` (28→92 °C) in about 10 minutes, then holds `127–131` (87–91 °C); an independent 2015 cold start rises `65–70` to `126–128`. `b2` changing/load-related unknown analog. `b3` normally `64` (occasionally `63`); `b4:b5=00`. All `FF` means unavailable. | Coolant **high confidence**; scale **probable/high confidence**; `b0` candidate; `b2` unknown |
-| `0D0` | 2 / ~1.15 s | `b0 bit7`/`+80` **parking brake engaged** — asserted for the first time in the 2026-10-13 stationary test (`04 00` released → `84 00` lever pulled). `b0 bit2`/`+04` was set throughout that session as the released-state baseline, while every 2015 capture reads a flat `00 00`; its meaning is unknown and it is not ESP-off (ESP was on for the `04 00` baseline). `b1=00` always. | Parking brake **confirmed**; `b0 bit2` unknown |
-| `11D` | 3 / 100 ms | `b0` switch/button bitfield (`08/10/40` observed); exact button assignments unknown. `b1` small state `0..3`. `b2=00`. | **Unknown switch group** |
-| `159` | 6 in every log / ~1 s (2026 drive n=1450: mean 1.0039 s, median 1.000 s, p5 0.998 s, p95 1.001 s; the sole 3.0 s gap is a pre-settling artefact between the first two frames) | `b0=FE` during normal running (100% of the 2026 drive log); power-up/power-down states also carry `00`, `04`, `05`, `0B` or `FF`. `b1:b3=FF FF FF` and DLC 6 are constant in every log in the repo. `b4` is a **validity flag**: `b4=00` ↔ `b5` is a real reading, `b4=01` ↔ `b5=0xFF` (unavailable), true with zero exceptions across every log — confirmed by two live transitions, `playback.log`'s ignition-off (`b4` flips to `01` and the frame settles permanently to `00 FF FF FF 01 FF`) and `radio-ignition-on`'s key-on (`05 FF FF FF 01 FF` → `05 FF FF FF 00 4D` the instant the key reaches ON). `b5` fuel level, probably **litres at 0.5 L/count**: the largest valid raw ever recorded is 154 (77.0 L) against this truck's 77.6 L/20.5 US gal tank — a percentage scale has no reason to stop at 154/255, a litre scale stops exactly where the tank does (`b5×0.5` and `b5/2.0` are the same transform; range alone cannot separate litres from percent, only this ceiling does). 2026 drive raw 138–142 = 69–71 L, logged the morning after a fill and matching the owner's "almost full" (the old `/2.55` percent conversion read the same fill as only 54%); hill trip 140→142 on the slope→138 at home = 70→71→69 L. Cross-check on older captures: raw 25–30 = 12.5–15.0 L (low fuel), raw 77 = 38.5 L (about half), raw 152–154 = 76–77 L (essentially full). Slosh is already heavily damped at the sender: every `b5` change in the 2026 drive is exactly ±1 count (30 changes, largest single step 0.5 L, full-trip peak-to-trough only 4 counts/2.0 L); a consumer could debounce changes shorter than ~10 s to remove the residual flip. Absolute calibration remains open — no brim-to-brim fill has been run against it. | Byte layout (`b4` validity flag, `b0` power-state variability) **confirmed** across every log in the repo; litre scale **probable** (capacity ceiling + owner cross-check), uncalibrated |
-| `1A7` | 6 / 100 ms running, ~400 ms key-off | `Q=b0:b1` instantaneous fuel/injection flow; `FFFF` unavailable and zero is valid overrun cut. `b2..b5=00`. Integrate `Q×dt`; do not sum frames or multiply by RPM. Provisional scale: `flow_L/h=Q/160`, so `litres += Q×dt/(160×3600)`. | Rate identity **probable**; divisor 160 candidate. **Consumed by `0xBC` FLOW** (1 s time-weighted average, 0.1 L/h, `0xFFFF` = absent; `docs/CUSTOM-TX-SPEC.md` §10) |
-| `1AC` | 1 / ~950 ms | `b0` dash/dome dimmer-wheel position: `01` top lock (dome on, instruments maximum), `02..08` descending brightness with dome off, `09` bottom lock (dome forced off, minimum). | **Confirmed** |
-| `1B2` | 6 / ~1.45 s | `b0 bit7` 4WD lever pulled, causing blinking 4WD telltale/chime. `b1` observed `00/02/07`, probably transfer-case range/status but undecoded. `b2..b5=00`. | Lever bit **confirmed**; `b1` candidate |
-| `1B4` | 6 (2953/2953) / 500 ms (mean 502.8 ms, median 500 ms, σ78 ms; 99.83% of gaps 480–520 ms) | `b0` 8-way direction enum: `0=N`, `1=NE`, `2=E`, `3=SE`, `4=S`, `5=SW`, `6=W`, `7=NW`, computed as `round(b1×2/45) mod 8` — sector centres sit at 0/45/90/.../315°, boundaries at 22.5/67.5/.../337.5°. A full 8-phase offset sweep confirms offset 0 with `round` (99.46% agreement, 2937/2953 frames) and rejects `floor` outright (best `floor` phase only 58.35%); independently cross-checked at 99.75% on a 1584-frame 2019 session. The 0.54% of disagreements are all boundary-quantization artifacts (e.g. `b1=146` → 292°, 0.5° shy of the 292.5° boundary, within the ±1° the 2°/count scale allows). `b1` magnetic heading in 2°/count (`0..179` → `0..358°`; observed range this session `0..178`, never reaching the documented 179 ceiling). `b2=07` constant in 2953/2953 frames, likely compass variance-zone/status — only its constancy is established, its meaning is not. `b3..b5=00` constant in 2953/2953 frames. A circular derivative of `b1×2` is only a coarse yaw-rate proxy. | Direction/heading **confirmed** against two independent sessions (2026 n=2953, 2019 n=1584); `b2` constancy **confirmed**, meaning still candidate |
-| `1C8` | 1 / 500 ms | `b0` low bits: `00` exterior lights off, `01` position lamps, `02` low beam. Add bit4/`10` for front fog and bit5/`20` for rear fog: e.g. `12` low+front, `32` low+front+rear. | **Confirmed** |
-| `210` | 2 / 500 ms | `b0`: `03` lights off, `02` any lights on; `00/01` occur as wake/key-off transients. `b1` instrument-panel dimmer: `00` with lights off; observed/hand-tested ladder `22/44/66/A4/C8`. | **Confirmed**, dimmer ladder one-note caveat |
-| `2C0` | 8 / 100 ms | `b0:b1=FF FF`. `b2` accelerator pedal (23 rest, up to 234 floored in old capture). `b3≈b2/2`. `b4` unknown analog, about `7E` at rest. `b5=FF`. `b6` exact mirror of `b2`. `b7` status/validity flags (`02/0E/82/8E/...`). | Pedal **probable/high confidence**; flags unknown |
-| `370` | 6 / event-driven | `b0` pulses `01` then `00`, one event per windscreen-wiper sweep. `b1..b5=00`. | **Confirmed** |
+| `b0` | — | ignition state: `00` no key, `01` key in at OFF, `63` ACC, `85` ON/running, `A9` crank | **Confirmed** |
+| `b0` | 0 | key present (`00` no key vs `01` key in) | **Probable** |
+| `b1..b5` | — | always `00` | Static |
+
+- 2026-10-25: woke at `00` with the car locked, `01` the moment the key went in, `63` at ACC; at the end `63 → 01` at OFF and `00` three seconds later when the key was pulled. Matches the BiggRanger radio-interface encoding.
+- Caveat on the key bit: in `slcan-2026-10-24_180825` `01 → 00` followed `63 → 01` after only ~0.2–0.3 s, and `181144` went `85 → 00` directly.
+
+### `002` — RPM, speed, distance pulses
+DLC 8 · 50 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0:b1` | — | engine RPM, 1 rpm/count | **Confirmed** |
+| `b2:b3` | — | vehicle speed, raw/128 km/h | **Confirmed** |
+| `b4:b5` | — | **left-wheel distance counter**, rolling u16, ~24.9 counts/m | **Confirmed** (= ABS `2151` / CCN `213E` left) |
+| `b6:b7` | — | **right-wheel distance counter**, rolling u16, ~24.9 counts/m | **Confirmed** (= ABS `2151` / CCN `213E` right) |
+
+- All `FF` = unavailable / engine off. The counters are distance pulses, **not wheel angles**.
+- 2026-11-04: the raw words in ABS KWP `21 51` bytes 4–5 / 6–7 (*Distance Traveled by Left / Right Wheel*; the tool shows them ×4) equal `b4:b5` / `b6:b7` value for value (e.g. `01 8C`/`01 4E` = 396/334), and CCN `21 3E` carries the same pair. Over the 8.7 km drive: left 216,332 and right 216,820 counts = 24.9 counts/m against both the odometer and integrated speed.
+- Left/right differ in turns: during the 4WD Low circle (595–650 s) the right counter ran 10 % ahead (1867 vs 1702), so that circle was a left turn. Rate of each counter = that side's wheel speed: `km/h = Δcounts/Δt / 24.9 × 3.6`. Which axle the ABS uses for these two is not stated; the four separate wheel speeds of ABS `2101` are not broadcast.
+
+### `003` — cluster telltales + gear selector
+DLC 7 · ~450 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 0 | ABS lamp request | **Confirmed** (CCN `213F` mirror) |
+| `b0` | 1 | ESP lamp request | **Confirmed** (CCN `213F` mirror) |
+| `b0` | 2 | **ESP lamp steady = ESP disabled** (ESP-off button, or automatically in 4WD Low) | **Confirmed** (button test + 4LO) |
+| `b0` | 3 | ESP lamp flash | **Probable** (one `0C` blip in 4LO) |
+| `b0` | 4 | parking-brake lamp request | **Probable** (CCN bit map) |
+| `b0` | 7 | charging-system failure lamp | **Probable** (CCN bit map; set at engine stop) |
+| `b1` | 0 | MIL (check-engine) lamp | **Confirmed** (set whole drive; PCM agrees MIL on) |
+| `b1` | 1 | MIL blink | **Probable** (CCN bit map) |
+| `b1` | 2 | oil-pressure lamp (`05` before start / after stop, `01` running) | **Confirmed** |
+| `b1` | 3 | wait-to-start (glow-plug) lamp | **Probable** (CCN bit map) |
+| `b1` | 4 | water-in-fuel lamp | **Probable** (CCN bit map) |
+| `b1` | 5 | A/C compressor running (same as `0EC b0`) | **Confirmed** (4 cycles vs PCM `210D`) |
+| `b1` | 6 | cruise engaged (speed set) | **Confirmed** (owner cruise test) |
+| `b1` | 7 | cruise on (armed) | **Confirmed** (owner cruise test) |
+| `b2` | — | selector lever over a fixed `0x80`: `80` P, `81` R, `82` N, `84` D (all AutoStick ranges also `84`); `C0` unavailable | **Confirmed** |
+| `b3` | 0 | brake switch | **Confirmed** (17/17 vs PCM brake switches) |
+| `b4` | — | PRNDL ASCII shown on the cluster: `50` P, `52` R, `4E` N, `44` D, `34/33/32/31` AutoStick 4/3/2/1 | **Confirmed** |
+| `b5` | — | normally `FF` | Static |
+| `b6` | 2 | **4WD Low engaged** (4LO telltale; CCN transfer-case lamp `01`) | **Confirmed** (owner 4LO run) |
+| `b6` | 3 | transfer-case shift in progress / 4WD lever pulled (telltale flashing) | **Confirmed** |
+
+- `b0`, `b1`, `b4` are byte-for-byte the CCN KWP `21 3F` response bytes 2, 3, 7; `b6` bits 2–3 carry its byte 8 (transfer-case lamp, shifted). Matched sample-for-sample on the 2026-11-04 OBD drive.
+- ESP off by button (2026-11-04, 699.0–713.4 s while driving) changed **only** `b0` bit2 — no other CAN-B frame. 4LO sets the same bit; use `1B2 b1=01` or `b6` bit2 to tell 4LO apart. The button itself is not broadcast.
+- Cruise test 2026-11-04: on → `81` (110.6 s), set → `C1` (114.9 s), off → `41` → `01` (141.3 s); CCN `213F` *Cruise On* / *Cruise Engaged* agree. Raising the set speed changes nothing here — the set speed is not broadcast.
+- Key-off frame `93 05 C0 C0 50 FF 0C` = engine stopped (ABS + ESP + park + charge lamps, oil + MIL, gear/brake unavailable, transfer case unavailable). Old `b1` values `0D/20/21` fit the bit map.
+
+### `006` — lights, indicators, RAP, CCN settings
+DLC 7 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 0 | left turn indicator (`19`) | **Confirmed** |
+| `b0` | 1 | right turn indicator (`1A`); both bits = hazard (`1B`) | **Confirmed** |
+| `b0` | 3 | parking/position lamps on (follows `1C8` `01`) | **Confirmed** |
+| `b0` | 4 | low beam on (follows `1C8` `02`) | **Confirmed** |
+| `b0` | 5 | high-beam indicator (`38` = low + high beam) | **Confirmed** (owner high-beam run) |
+| `b0` | 6 | front fog lamps on (`58`) | **Confirmed** (owner fog test, CCN `2133`) |
+| `b0` | 7 | rear fog lamp on (`D8`) | **Confirmed** (owner fog test, CCN `2133`) |
+| `b0` | — | `03` for ~0.2 s = lock-confirm flash; `00` = lights off | **Confirmed** |
+| `b1` | 1 | **RAP / accessory power** | **Confirmed** |
+| `b1` | 5 | set at ACC before bit1, survives crank, clears first at the timeout | **Unknown** |
+| `b2` | — | `04`; probably a CCN settings-flag byte | Candidate |
+| `b3` | — | illuminated-approach time, s (`3C` = 60) | **Confirmed** (CCN `2133`) |
+| `b4` | — | headlamp off-delay time, s (`3C` = 60) | **Confirmed** (CCN `2133`) |
+| `b5:b6` | — | power-accessory (RAP) delay, s (`02 58` = 600) | **Confirmed** (CCN `2133` + measured timeout) |
+
+- `b0` common values: `00` lights off (hence key-off), `08` parking lamps, `18` low beam (normal driving).
+- `b1` RAP: set at ACC (`00 → 20 → 22`), cleared during crank, held after key-off, cleared by a door opening with the key out or exactly 600.0 s after OFF. A door opened with the key **in** at ACC leaves it at `22`. Details in *Power modes and RAP*.
+- `b2..b6` = CCN KWP `21 33` bytes 3–7. `04 00 00 02 58` in other logs = approach/headlamp delay set to 0. CCN `2133` byte 3 reads `02` (flash lamps with lock) while `b2` is `04`, so the `b2` bit mapping is not established.
+
+### `012` — WCM key / RKE / chime status ("Bussed Output 1")
+DLC 6 · ~1 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | RKE basic function request (`01` around a fob unlock) | **Probable** |
+| `b1` | 4–7 | SKIM key number in ignition (`3` now, `1` in 2015 logs, `0` key out) | **Confirmed** (live WCM read) |
+| `b1` | 0–3 | probably RKE complex request / fob number (`3` in the unlock frame) | Candidate |
+| `b2` | 1 | valid SKIM key (`02` key in, `00` key out) | **Confirmed** |
+| `b2` | 2 | SKREEM chime request (`06` for 1–3 frames after key insertion) | **Probable** (WCM bit map) |
+| `b2` | 3 | SKREEM seed request to engine | Candidate (WCM bit map) |
+| `b2` | 4 | TPM horn/chirp request | Candidate (WCM bit map) |
+| `b2` | 5 | TPM chime request — injecting it did **not** chime | Candidate (WCM bit map) |
+| `b3` | — | `40` | Static |
+| `b4:b5` | — | `49 99` only during the key-authorisation burst, else `00 00` | Unknown |
+
+- Matched 2026-11-04 against WCM KWP `21 18` (bytes 2–6) and CCN `21 30` read live with ignition ON; flips to `00 00 00 40 00 00` the moment the key is pulled. Fob-unlock frame: `01 03 00 40 49 99`.
+- Injection test (ignition ON, engine off): `00 30 22 40 00 00` ×5 at 100 ms, then ×60 at 50 ms — no chime, no telltale, nothing else changed (`inject 012 TPM chime - 2026-11-04.log`). The cluster probably ignores spoofed `012` while the real WCM keeps sending, or TPM is not fitted. The SKREEM bit was deliberately not tried.
+
+### `013` — doors, seatbelt
+DLC 5 · 500 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 3 | driver seatbelt unbuckled | **Confirmed** |
+| `b0` | 7 | data valid / module awake | **Confirmed** |
+| `b1` | — | always `00` | Static |
+| `b2` | 0 | front-left door ajar | **Confirmed** |
+| `b2` | 1 | front-right door ajar | **Confirmed** |
+| `b2` | 2 | rear-right door ajar | **Confirmed** |
+| `b2` | 3 | rear-left door ajar | **Confirmed** |
+| `b2` | 4 | hatch ajar | **Confirmed** |
+| `b3:b4` | — | `49 99` | Static |
+
+- Seatbelt unfastened at 54 km/h on 2026-11-04 (`80 → 88 → 80`, 4.3 s): the cluster chimed and lit the telltale and **no other CAN-B frame changed**. Door-open-with-key-in and lights-on chimes likewise produced no frame. These chimes are generated inside the cluster; there is no chime request to copy.
+
+### `014` — odometer, outside temperature, fuel sender
+DLC 7 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0:b1:b2` | — | odometer, 24-bit, 0.1 km/count; `FFFFFF` unavailable | **Confirmed** |
+| `b3` | — | `FF` | Static |
+| `b4:b5` | — | **filtered outside temperature (dash value)**, `raw×0.01 − 40` °C; `FFFF` unavailable | **Probable / high confidence** |
+| `b6` | — | **raw fuel-sender voltage**, 5/255 V/count; `FF` unless RUN | **Confirmed** (= CCN `2103`) |
+
+- `b4:b5`: `17 3E` = 19.50 °C while the cluster showed 19 °C (2026-11-04); clean carry `18 FE → 19 01` on 2026-09-17. Tracks `015 b0` within ~0.1 °C while moving; rise is blocked when slow or stopped. The old "`b4` = °C" reading was a coincidence (`b4` is the high byte, 2.56 °C/count).
+- `b6`: byte-identical to CCN KWP `2103` *Fuel Level Sense Voltage* (`57` = 1.71 V at ~70 L). Frozen with the engine off; changes every ~0.2 s while running (slosh, ±1) and rises on climbs (tilt). Monotonic but nonlinear against `159 b5` (14 L→35, 38.5 L→67, 66.5 L→87, 70 L→89, 72 L→90, 76.5 L→92) — the sender curve. See *Temperatures and gauge fuel level*.
+
+### `015` — raw outside temperature, battery voltage
+DLC 6 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | **raw outside-temperature sensor**, `raw×0.5 − 40` °C | **Probable** (CCN `2134` agrees) |
+| `b1` | — | **battery/charging voltage**, 0.1 V/count | **Confirmed** (CCN `2134`, r=0.999) |
+| `b2` | — | temperature-like value | **Unknown** |
+| `b3` | — | `FF` | Static |
+| `b4:b5` | — | `00 00` | Static |
+
+- `b0`: equals cold-soaked coolant (113 = 16.5 °C vs 17 °C, 2026-10-25), 19.6 °C driving on 2026-11-04, heat-soaks to 25–27.5 °C stopped with a hot engine. `014 b4:b5` is its filtered copy.
+- `b1`: `125` = 12.5 V key-on, `103` cranking, `143–146` running, `126` right after key-off. Not the low byte of `b0`.
+- `b2`: not intake or charge air (no OBD match among intake, charge-air, MAF, fuel, oil, transmission or coolant temps; ≈0 correlation with `1A7`). Settles 5–11 below outside temp, rose to 37–45 on the 2026-09-17 slow climb, only `0B/0C` on 2026-11-04.
+
+### `01B` — VIN
+DLC 8 · ~100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | multiplex index `00/01/02` (`03` with zeros during boot) | **Confirmed** |
+| `b1..b7` | — | seven ASCII VIN characters for that index | **Confirmed** |
+
+- Concatenate the three chunks: `1J8HCE8M45Y588369`.
+
+### `02C` — engine: oil pressure, coolant, pedal
+DLC 6 · ~500 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | **engine oil pressure**, gauge, ≈4 kPa (0.04 bar)/count; `00` engine off | **Confirmed**; scale probable |
+| `b1` | — | **coolant temperature**, `raw − 40` °C | **Confirmed** (exact vs CCN `2140`) |
+| `b2` | — | **accelerator pedal**, 0.4 %/count (`250` = 100 %) | **Confirmed** (r=0.9995 vs TCM) |
+| `b3` | — | `64` (`65` also common) | Unknown/static |
+| `b4` | — | `00` (`03` when unavailable) | Unknown/static |
+| `b5` | — | `00` | Static |
+
+- `b0`: PCM `21AA` oil pressure (hPa abs) = `39.9×b0 + 1031`, r=0.996 over `0..148` (0–5.9 bar). Its old r≈0.95 with RPM is oil pressure following RPM.
+- All `FF` = unavailable.
+
+### `0D0` — parking brake
+DLC 2 · ~1.15 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 2 | ignition RUN (set key-on→RUN, cleared at `85 → 63`) | **Probable** |
+| `b0` | 7 | parking brake engaged | **Confirmed** (2026-10-13 and 2026-11-04 drive start) |
+| `b1` | — | always `00` | Static |
+
+- 2026-11-04: `84 00` at key-on with the brake set, `04 00` when released before driving (63.3 s), `80 00` after key-off with the brake set again (bit2 already cleared with RUN).
+- 2026-10-13: `04 00` released → `84 00` lever pulled. The 2015 captures read flat `00 00` (non-RUN sessions).
+
+### `0EC` — A/C compressor
+DLC 1 · ~1.5 s (and on change)
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 0 | A/C compressor clutch engaged | **Confirmed** (4/4 cycles vs PCM `210D`) |
+
+- 2026-11-04: with A/C on, `0EC` went `01` at 150–172, 180–186, 197–203, 215–221 s — each cycle matches PCM `210D` *A/C Compressor Output* On/Off, and A/C pressure (PCM `2146`) rose 6 → 13 bar. `003 b1` bit5 mirrors it. CCN `2148` *A/C Clutch Request* stayed False (the PCM drives the clutch).
+
+### `11D` — column stalks
+DLC 3 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 3 | left turn stalk (`08`) | **Confirmed** |
+| `b0` | 4 | right turn stalk (`10`) | **Confirmed** |
+| `b0` | 5 | high beams on, latched (`20`) | **Confirmed** (owner run) |
+| `b0` | 6 | high-beam stalk push, momentary (`40`) | **Confirmed** (owner run) |
+| `b0` | 7 | `80` once for 0.2 s at idle | **Unknown** |
+| `b1` | — | small state `0..3` | Unknown |
+| `b2` | — | `00` | Static |
+
+- High-beam run 2026-11-04: on = `00 → 40 → 60 → 20`, off = `20 → 60 → 40 → 00`, 14.8 s apart, exactly matching `006 b0` bit5. Turn bits are held while the stalk is out, with `006 b0` `19`/`1A`.
+
+### `159` — fuel level, minutes since RUN
+DLC 6 · ~1 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | **minutes since ignition left RUN** (`00..FE`; `FF` transient on re-init) | **Confirmed** |
+| `b1..b3` | — | `FF FF FF` | Static |
+| `b4` | — | validity flag: `00` = `b5` valid, `01` = `b5` unavailable | **Confirmed** |
+| `b5` | — | **fuel level**, filtered, ≈0.5 L/count | **Probable**, uncalibrated |
+
+- `b0`: resets ~0.7 s after `000` leaves `85` (not at OFF), ticks `+1` every ~60 s (first tick can come early), counts across bus sleep, frozen while ON/crank, sits at `FE` after long parks. `FF` ~0.8 s on bus wake, key insert, door-open wake.
+- `b4`: true with zero exceptions across every log; live transitions in `playback.log` (key-off → `00 FF FF FF 01 FF`) and `radio-ignition-on` (`05 FF FF FF 01 FF` → `05 FF FF FF 00 4D` at ON).
+- `b5` scale: largest raw ever 154 (77.0 L) vs the 77.6 L tank. Older captures 25–30 = low fuel, 77 = half, 152–154 = full. Every change is ±1 count (sender-damped). **2026-11-04: PCM `2111` *Fuel Level* (L) tracks `b5` step for step but reads ~4 L above `b5×0.5`** (130→68 L, 131→69, 132/133→70, 135→72; ratio 0.528). Only 129–135 covered; needs a low-tank OBD log. CCN `2103` *Fuel Level Percentage* is the unfiltered sender value, not this.
+- Period: 2026 drive n=1450, median 1.000 s.
+
+### `1A7` — fuel flow
+DLC 6 · 100 ms running, ~400 ms key-off
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0:b1` | — | **instantaneous fuel flow Q, `Q/128` L/h**; `FFFF` unavailable, `0` = overrun cut | **Confirmed** (vs ECU fuel rate) |
+| `b2..b5` | — | `00` | Static |
+
+- Integrate: `litres += Q×dt/(128×3600)`. Do not sum frames or multiply by RPM.
+- Box firmware: `0xBC` FLOW is the 1 s time-weighted average of this field in 0.1 L/h, `0xFFFF` = absent (`docs/CUSTOM-TX-SPEC.md` §10). The firmware still divides by 160 (see the note there); the measured divisor is 128.
+- 2026-11-04: PCM `212B` *Fuel Consumption* gives Q/(L/h) = 127–128.5 from idle (1.0 L/h, Q≈129) to 30 L/h, r=0.999; injection volume × RPM gives 127–128.7 in every RPM band. The old provisional divisor 160 under-read by 20 %.
+
+### `1AC` — dash/dome dimmer wheel
+DLC 1 · ~950 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | `01` top lock (dome on, max), `02..08` descending brightness, `09` bottom lock (dome off, min) | **Confirmed** |
+
+### `1B2` — 4WD / transfer case
+DLC 6 · ~1.45 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 7 | 4WD lever pulled (telltale blinks + chime) | **Confirmed** |
+| `b1` | — | transfer-case range: `02` 4WD High, `01` **4WD Low**, `00` in transit (~1.6 s per shift), `07` unavailable (key-off) | **Confirmed** (owner 4LO run) |
+| `b2..b5` | — | `00` | Static |
+
+### `1B4` — compass
+DLC 6 · 500 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | 8-way direction: `0` N, `1` NE, `2` E, `3` SE, `4` S, `5` SW, `6` W, `7` NW | **Confirmed** |
+| `b1` | — | magnetic heading, 2°/count (`0..179` → `0..358°`) | **Confirmed** (= CCN `2152` raw ÷ 2) |
+| `b2` | — | `07` constant; probably compass variance zone | Candidate |
+| `b3..b5` | — | `00` | Static |
+
+- `b0 = round(b1×2/45) mod 8` (99.46 % of 2953 frames, 99.75 % of a 2019 session; misses are boundary quantisation). `b1` matched CCN `2152` *Compass Direction (Raw)* 42/42 with zero residual. A derivative of `b1` is only a coarse yaw proxy.
+
+### `1C8` — exterior lights
+DLC 1 · 500 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | 0–1 | `00` off, `01` parking/position lamps, `02` low beam | **Confirmed** |
+| `b0` | 4 | front fog lamps | **Confirmed** |
+| `b0` | 5 | rear fog lamp | **Confirmed** |
+
+- e.g. `12` = low + front fog, `32` = low + front + rear fog; `11` = parking lamps + front fog (seen while turning the switch). Fog bits are mirrored in `006 b0` bits 6/7. High beam is **not** here (see `006 b0` bit5, `11D b0` bit5).
+
+### `210` — light switch, panel dimmer
+DLC 2 · 500 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | `03` lights off, `02` any lights on (`00/01` wake/key-off transients) | **Confirmed** |
+| `b1` | — | instrument-panel illumination % × 2 (`00` with lights off) | **Confirmed** (exact vs CCN `2106`) |
+
+- Dimmer ladder `22/44/66/A4/C8` = 17/34/51/82/100 %.
+
+### `2C0` — pedal sensors, boost, brake flags
+DLC 8 · 100 ms
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0:b1` | — | `FF FF` | Static |
+| `b2` | — | **accelerator pedal sensor 1 voltage**, 5/256 V/count (rest `17` = 0.45 V) | **Confirmed** |
+| `b3` | — | **pedal sensor 2 voltage**, 5/256 V/count (half-voltage track, so ≈ `b2`/2) | **Confirmed** |
+| `b4` | — | **boost / manifold absolute pressure**, 8 hPa/count (`7E` ≈ 1010 hPa at rest); saturates at `FE` (~2030 hPa) | **Confirmed** (r=0.999) |
+| `b5` | — | `FF` | Static |
+| `b6` | — | exact copy of `b2` | **Confirmed** |
+| `b7` | 1 | always set | Unknown |
+| `b7` | 2 | brake switch | **Confirmed** (17/17 vs PCM) |
+| `b7` | 3 | brake switch (second contact) | **Confirmed** (17/17 vs PCM) |
+| `b7` | 7 | selector not in Park | **Probable** |
+
+- 2026-11-04: PCM `210C` APP1 volts = `0.0194×b2`, APP2 = `0.0195×b3`; PCM `2103` boost (hPa) = `8.00×b4 + 4`. The PCM read up to 2565 hPa while `b4` sat at `FE`.
+
+### `370` — wiper
+DLC 6 · event-driven
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | pulses `01` then `00`, one event per wiper sweep | **Confirmed** |
+| `b1..b5` | — | `00` | Static |
 
 ## RAR radio/head-unit IDs
 
-The installed head unit is the **RAR radio**. The radio-unplug experiment
-confirms that `09F`, `1AB`, `1BB`, `394`, `3D0` and NM node `416` belong to it.
+These belonged to the factory **RAR radio** (proven by the radio-unplug
+experiment), which was replaced on 2026-11-04 by an Android head unit with a
+CAN box — see *Aftermarket CAN-box frames* below.
 
-| CAN ID | DLC / period | Byte and bit meaning | Confidence |
+### `09F` — radio source/mode
+DLC 8 · ~1 s
+
+| Byte | Bit | Meaning | Confidence |
 |---|---|---|---|
-| `09F` | 8 / ~1 s | RAR radio source/current-mode state in `b0..b2`; exact value map incomplete. `b3=00`, `b4:b6=FF FF FF`, `b7=1F`. Closely mirrored by `394`. | Source **confirmed**, value map incomplete |
-| `1AB` | 6 / ~3 s | Payload `03 00 00 00 00 00` in observed sessions. Head-unit heartbeat/status; individual semantics unknown. | Head unit **confirmed**; bytes unknown/static |
-| `1BB` | 6 / ~1 s | `b0..b5=00` in all captures. Head-unit heartbeat/status. | Head unit **confirmed**; static |
-| `394` | 6 / ~1 s | `b0..b2` mirror radio mode/status from `09F`. `b3` button bits: bit0 seek right, bit1 seek left, bit2 fast-forward, bit3 rewind, bit5 random/PTY. b4? `b5=00`. The head unit sends this frame **on press and again on release**, carrying the new state each time (owner, checked against the real unit) — so the ~1 s cadence is the idle heartbeat, not the report rate, and a short tap cannot fall between two frames. **No capture in this repository can confirm any of the bit or byte assignments: `b3`, `b4` and `b5` are all `0x00` in every one of the 5510 `394` frames logged, because nobody has ever pressed one of these buttons while recording.** The row said `b4` until the owner corrected it, and the logs were silent either way. | Byte/bit assignment **owner-stated, unconfirmed by any capture**; press/release behaviour **confirmed** |
-| `3D0` | 7 / ~1 s | `b0` volume. `b1` bass, `b2` mid, `b3` treble, `b4` balance, `b5` fade; centre values are commonly around `0A` (fade observed `0C`). `b6=FF`. | **Confirmed/high confidence** |
-| `3DD` | 8 / injected command | VES-present announcement to the RAR radio: `b0=03`, `b1..b7=00`. Transmitting `03 00 00 00 00 00 00 00` makes the RAR recognise VES as present and enables its AUX input. This was actively tested, not passively recorded. | **Confirmed by injection test** |
+| `b0..b2` | — | radio source / current mode (value map incomplete) | **Confirmed** source |
+| `b3` | — | `00` | Static |
+| `b4..b6` | — | `FF FF FF` | Static |
+| `b7` | — | `1F` | Static |
+
+- Now emulated by the CAN box (`01 23 E2 00 00 00 00 1F`).
+
+### `1AB` — head-unit heartbeat
+DLC 6 · ~3 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | `03` | Unknown/static |
+| `b1..b5` | — | `00` | Static |
+
+### `1BB` — head-unit heartbeat
+DLC 6 · ~1 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0..b5` | — | `00` in all captures | Static |
+
+### `394` — radio buttons
+DLC 6 · ~1 s heartbeat, plus on press and on release
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0..b2` | — | mirror of radio mode/status from `09F` | **Confirmed** |
+| `b3` | 0 | seek right | Owner-stated, never captured |
+| `b3` | 1 | seek left | Owner-stated, never captured |
+| `b3` | 2 | fast-forward | Owner-stated, never captured |
+| `b3` | 3 | rewind | Owner-stated, never captured |
+| `b3` | 5 | random / PTY | Owner-stated, never captured |
+| `b4` | — | unknown | Unknown |
+| `b5` | — | `00` | Static |
+
+- Box note (owner, checked against the real unit): the head unit sends this frame on press and again on release, carrying the new state each time, so the ~1 s cadence is the idle heartbeat and a short tap cannot fall between two frames. The `b3` bit assignments are owner-stated only.
+- `b3..b5` were `00` in all 5510 logged frames — no button was ever pressed while recording. No longer confirmable: the Android unit does not send `394`.
+
+### `3D0` — amplifier volume/EQ
+DLC 7 · ~1 s
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | volume | **Confirmed** |
+| `b1` | — | bass (centre ~`0A`) | **Confirmed** |
+| `b2` | — | mid | **Confirmed** |
+| `b3` | — | treble | **Confirmed** |
+| `b4` | — | balance | **Confirmed** |
+| `b5` | — | fade (seen `0C`) | **Confirmed** |
+| `b6` | — | `FF` | Static |
+
+- Now sent by the CAN box, in the same byte order.
+
+### `3DD` — VES-present command (injected)
+DLC 8 · sent on demand
+
+| Byte | Bit | Meaning | Confidence |
+|---|---|---|---|
+| `b0` | — | `03` = VES present → RAR enables its AUX input | **Confirmed by injection** |
+| `b1..b7` | — | `00` | Static |
+
+## Aftermarket CAN-box frames (not factory)
+
+Since 2026-11-04 the factory RAR radio is replaced by an Android head unit
+with a CAN box (`..\android-radio\canbox-n32l406-rebuild`, profile 0,
+83.3k). The box transmits these frames itself. They appear only in
+2026-11-04 logs and are listed in its firmware (`ram_map.hpp` `txFrame*`,
+REQUIREMENTS FR-61).
+
+| CAN ID | DLC | Observed | Meaning (from the firmware) |
+|---|---|---|---|
+| `09F` | 8 | `01 23 E2 00 00 00 00 1F`; `07 …` after RAP ends | radio source/mode frame, emulating the RAR |
+| `3D0` | 7 | e.g. `11 0A 0A 0A 0A 0A FF` | amplifier volume/EQ frame (factory amp order) |
+| `18C` | 8 | `40 03 E2 20 00 00 00 00`; `50 …` | `b0` bit4 = "ignition off" marker (set when ACC/RAP ends) |
+| `190` | 7 | `01 0D 65 00 10 00 07` | box periodic frame, semantics not established |
+| `326` | 8 | `00 07 0F 07 00 00 00 00` | box periodic frame, semantics not established |
+| `0F0` | 4 | `00 00 00 00` | box periodic frame, semantics not established |
+
+With the RAR gone, `394`, `1AB` and `1BB` are no longer on the bus. NM node
+`416` still is (371 frames in the chime test), so the box takes over the
+radio's network-management slot. When reading `09F`/`3D0` in a 2026-11-04+
+log, remember they come from the box, not a factory module.
 
 ## Static, heartbeat and still-unknown cyclic IDs
 
@@ -66,9 +436,7 @@ payload is not proof of a physical meaning.
 | `008` | 6 / ~1 s | `00 00 80 80 00 00`. | **Static/unknown** |
 | `010` | 8 / ~2 s | Usually `41 01 15 71 63 80 2A 03`; `b0 bit1` participates in a shared alive/toggle burst (`41↔43`). | **Static/unknown** |
 | `011` | 8 / ~2 s | Usually `3D 13 00 03 8B 40 00 00`; `b0 bit1` toggles (`3D↔3F`) with several related IDs. | **Static/unknown** |
-| `012` | 6 / ~1 s | `b0=00`; `b1=00/10`; `b2=00/02/06`; `b3=40`; `b4:b5=0000/4999`. Possibly security/SKREEM-related, not established. | **Unknown** |
 | `02E` | 2 / ~1 s | `1F 00`. | **Static/unknown** |
-| `0EC` | 1 / ~1.5 s | `b0=00/01` toggle. | **Unknown** |
 | `110` | 8 / ~3 s | Usually `95 7E 04 83 83 00 55 00`; `b0 bit1` toggles (`95↔97`) in the shared burst. | **Static/unknown** |
 | `1AD` | 6 / ~2.7 s | Usually `01 42 42 04 01 00`; `b0 bit1` toggles (`01↔03`) in the shared burst. | **Static/unknown** |
 | `1AE` | 6 / ~1.4 s | `00 00 00 00 00 00`. | **Static/unknown** |
@@ -117,6 +485,196 @@ Common layout:
 
 The logical ring is `400 → 402 → 414 → 415 → 416 → 41C → 41E → 400`.
 
+## Power modes and RAP
+
+Retained Accessory Power (RAP) is decided by the body module and broadcast
+in `006 b1`; it is not just a consequence of `000` plus the doors.
+Reference log: `rap test - crank then 10 min timeout - 2026-10-25_101103.log`.
+
+| Event | `000 b0` | `006 b1` | Bus |
+|---|---|---|---|
+| Wake (fob unlock), no key | `00` | `00` | awake |
+| Key inserted at OFF | `01` | `00` | awake |
+| ACC | `63` | `20` → `22` | awake |
+| ON / RUN | `85` | `22` | awake |
+| Crank | `A9` | `20` (bit1 shed) | awake |
+| Back to ACC, then OFF | `63` → `01` | `22` (RAP held) | awake |
+| Key pulled | `00` | `22` | awake |
+| Door opened at ACC, key **in** (2026-11-04, twice) | `63` | stays `22` | awake |
+| Door opened ~30 s after OFF, key out (2026-11-04) | `00` | `22` → `00` in one frame | awake |
+| Door opened during RAP, key out, 1.65 s after OFF | `00` | `22` → `20` (bit5 stays) | awake |
+| Door opened during RAP, key out, 54 s after OFF | `00` | `22` → `02` → `00` | awake |
+| 600.0 s after OFF, doors closed | `00` | `22` → `02` → `00` | **silent 2.5 s later** (accessory relay clicks, bus sleeps) |
+| Door opened after timeout | `00` | stays `00` | wakes again |
+
+Rule for an accessory device that should behave like the radio:
+
+- **On** while `006 b1 & 0x02` is set.
+- **Off** when it clears; as a backup also off after ~2 s of bus silence.
+- Never switch on merely because the bus is awake: a door opening after the
+  timeout wakes the bus with RAP still off.
+
+`bit5` (`006 b1 & 0x20`) meaning is **unknown**: it is set at ACC, survives
+crank and clears first at the timeout, but the two door cases disagree
+(`22 → 20` vs `22 → 02 → 00`; one sample each, both key out). Candidates:
+a short post-OFF latch, or ACC→OFF path vs RUN→OFF. Door opened with the key
+still in was **never captured**.
+
+`159 b0` counts minutes since ignition left RUN (resets ~0.7 s after `000`
+leaves `85`, ~60 s ticks), so it reaches `0A` about 5 s before RAP clears.
+The RAP timer itself counts from OFF (`01`); do not use `159` for exact
+timing.
+
+## Temperatures and gauge fuel level
+
+Vehicle note: this WK is a **3.0 CRD diesel** (OM642), not a Hemi. That
+matters when reading intake/charge-air candidates.
+
+**Outside temperature has two signals.** `015 b0` is the raw sensor. `014 b4:b5`
+is the filtered value the cluster displays: it follows the sensor while
+moving, and rises are blocked when slow or stopped (to hide engine-bay heat
+soak). 2026-09-17 drive, per minute:
+
+| Minute | `014 b4:b5` | `015 b0` | km/h | Behaviour |
+|---|---|---|---|---|
+| 0–10 | 23.2 → 25.0 | 23.2 → 24.9 | 20–58 | tracks |
+| 11–18 | 25.00 held | 25.1 → 26.5 | 6–18 | rise blocked |
+| 19–23 | 25.0–25.5 | 25.0–25.4 | 31–49 | tracks |
+| 24–27 | 24.67 → 24.40 held | 24.4 → 25.1 | 0–22 | rise blocked |
+
+2026-11-04: `014 b4:b5` read 18.79 (13:23 drive) and then 19.50 (14:14 onward,
+with a carry `16 F7 → 17 3E`); the cluster showed 19 °C. `015 b0` read
+20.8 → 19.6 while driving, then 25.3–27.5 when stopped. Open: whether the
+cluster rounds 19.50 down or the offset differs slightly (one dash reading so
+far). No sub-zero value has been observed yet.
+
+`014 b4:b5` is **unsigned** 16-bit big-endian: °C = raw × 0.01 − 40, where
+raw 0 = −40 °C and raw 4000 = 0 °C (−5 °C should read about `0DAC`). `FFFF`
+means unavailable; check for it before decoding.
+
+A byte-wide and 16-bit search of all 2026-11-04 traffic (scales 1–1/256,
+offsets 0/−40/−50/−100/−273.15, °C and °F) found no other signal that equals
+the dash value and varies plausibly across sessions. `011 b1 = 0x13` (19) and
+`006 b3/b4 = 0x3C` (20 °C with −40) are constants in every log since 2015.
+
+**`014 b6` vs `159 b5`.** Both are fuel level. `159 b5` is the damped volume
+(0.5 L/count). `014 b6` is the gauge-scale level: unfiltered and nonlinear in
+litres.
+
+Each signal is read both ways below: `159 b5` as litres (×0.5) and as % of
+the 77.6 L tank, and `014 b6` as % and as litres (that % of 77.6 L). Raw
+values are medians, with the in-log range in brackets. Duplicate sessions are
+merged: `playback1`, `playback-long-wo-radio`, `ride.txt` and `jeep.log` are
+the same 2015 session (identical statistics; `jeep.log`'s 2019 file date is a
+later copy), and the four full-tank `playback*` logs are one session.
+
+| Session | `159 b5` raw | as litres | as % | `014 b6` raw | as % | as litres | `014 b6` − `159 b5` |
+|---|---|---|---|---|---|---|---|
+| 2015-04-08 low tank (`playback1` etc.) | 28 (25–30) | 14.0 L | 18% | 35 (4–49) | 35% | 27.2 L | **+13.2 L** |
+| 2015-04-15 `radio-ignition-on` | 77 | 38.5 L | 50% | 67 | 67% | 52.0 L | **+13.5 L** |
+| 2026-11-04, five logs (refuelled 2026-11-03) | 133–135 | 66.5–67.5 L | 86–87% | 87–88 (83–91) | 87–88% | 67.5–68.3 L | +0.8 to +1.0 L |
+| 2026-09-17 drive | 140 (138–142) | 70.0 L | 90% | 89 (83–92) | 89% | 69.1 L | −0.9 L |
+| 2026-10-24/25, four logs | 143–145 | 71.5–72.5 L | 92–93% | 90 (84–92) | 90% | 69.8 L | −1.7 to −2.7 L |
+| 2015-04-08/09 full tank (`playback*`) | 152–154 | 76.2–76.5 L | 98–99% | 92 (78–92) | 92% | 71.4 L | **−5 L** |
+
+`014 b6` is not litres. **Resolved 2026-11-04: it is the raw fuel-sender
+voltage, 5/255 V per count** (byte-identical to CCN KWP `2103` *Fuel Level
+Sense Voltage*), so the "%" columns above are really sender volts × 51
+(e.g. 87 = 1.71 V). The nonlinearity against `159 b5` is the float/resistor
+sender curve. It rises with fuel (35 ≈ 0.69 V at 14 L, 92 ≈ 1.80 V at 76 L). The `159 b5` litre scale is itself inferred from its
+maximum (154 counts ≈ the 77.6 L tank). What the table shows:
+
+- Between 66 and 72 L the two agree within about 1–3 L.
+- At the ends they disagree in opposite directions: `014 b6` reads about
+  13 L high at a low tank and about 5 L low at full. They cannot both be
+  linear in volume.
+- `014 b6` moves less per litre near full: across the 2026 logs, +5.5 L
+  (66.5 → 72 L) moved it 87 → 90, about 1.8 L per point against 0.78 L for
+  a straight percentage. That fits a float sender, or a gauge that sits at F
+  for a while.
+- A known volume at a low tank decides it. A real level near 14 L means
+  `159 b5` is true litres and `014 b6` is a gauge or float scale. A level near
+  27 L means `014 b6` is the more linear one.
+
+To calibrate, log ~1 min with the engine running at a low tank and note
+the needle position, then fill to the brim and record the pump litres.
+
+## Derived values: fuel consumption, injection, torque, load
+
+Calibrated on the two 2026-11-04 OBD drives (PCM `2103`/`2106` injection
+quantity, PCM `212B` fuel rate, TCM `2154` static engine torque). All inputs
+are CAN-B broadcasts:
+
+```
+Q    = 1A7 b0:b1                 (FFFF = n/a)
+rpm  = 002 b0:b1                 (FFFF = n/a)
+kmh  = 002 b2:b3 / 128
+
+fuel_L_per_h   = Q / 128
+fuel_L_per_100 = fuel_L_per_h / kmh * 100          (only while kmh > ~3)
+trip_litres   += Q * dt_s / (128 * 3600)           (integrate over time)
+
+inj_mm3_stroke = 43.4 * Q / rpm                    (rpm > 400; 43.4 = 1e6 / (128 * 180))
+torque_Nm      ≈ 6.43 * inj_mm3_stroke - 48        (brake torque, ±15 Nm)
+load_pct       ≈ 100 * inj_mm3_stroke / 90         (clamp 0..100)
+power_kW       ≈ torque_Nm * rpm / 9549
+```
+
+- **Injection**: `43.4×Q/rpm` equals the PCM's *Current Injection Mass*
+  (mm³/stroke) with slope 1.00, r = 0.989–0.994 on both drives. The constant
+  comes from `L/h → mm³/h` (×10⁶) over strokes per hour (`rpm/2 × 6 cyl × 60`).
+- **Torque**: fit against TCM `2154` *Static Engine Torque*, r = 0.982, n = 67.
+  6.43 Nm per mm³ ≈ 38 % thermal efficiency; −48 Nm is friction/pumping at zero
+  fuel (overrun). TCM `2130` *Engine Torque* is mis-scaled in the tool tables
+  (wraps at ±32768) — not used.
+- **Load %**: a diesel has no throttle, so "load" is injected fuel per stroke
+  against full load. Peak injection seen was 89–91 mm³ (≈530 Nm, the OM642's
+  rated 510 Nm), so 90 mm³ = 100 %. Idle ≈ 9 mm³ ≈ 10 %; overrun = 0.
+- Secondary load indicators: boost `2C0 b4` (8 hPa/count abs; boost above
+  ambient = `b4×8 − 1013` hPa) and pedal `02C b2` (0.4 %/count). Pedal is the
+  driver's request, not the engine's load (cruise, limiters and gear changes
+  separate them).
+
+## OBD cross-reference drive (2026-11-04)
+
+`drive-obd-2026-11-04_193011/`: a 20-minute town/hill drive with CAN-B logged
+passively (`canb.log`, COM22 SLCAN listen-only) while an OBDLink EX on the OBD
+port (COM16) polled KWP2000 local identifiers from PCM, TCM, ABS and CCN
+(`obd.jsonl`, raw response + decoded channels). Both streams share one clock.
+Logger: `drive_logger.py`; bulk correlation: `analyze_obd_drive.py <dir>`
+(output in `correlation.txt`). Each OBD response was matched against the last
+CAN-B frame at the request midpoint, with a lag scan of ±1 s.
+
+| CAN-B field | OBD reference | Result |
+|---|---|---|
+| `02C b0` | PCM `21AA` Oil Pressure | oil pressure, ≈4 kPa/count gauge, r=0.996 |
+| `02C b1` | CCN `2140` Coolant | `raw − 40` °C, exact |
+| `02C b2` | TCM `2155` pedal % | 0.4 %/count, r=0.9995 |
+| `2C0 b2` / `b3` | PCM `210C` APP1/APP2 volts | 5/256 V/count each, r=0.999 |
+| `2C0 b4` | PCM `2103` Boost Pressure | 8 hPa/count absolute, r=0.999, saturates at `FE` |
+| `2C0 b7` bit2/bit3 | PCM `2127` brake switches | 17/17 |
+| `003 b3` bit0 | PCM `2127` brake switches | 17/17 |
+| `003 b0`, `b1`, `b4`, `b6` | CCN `213F` lamp requests | same bytes (b6 shifted) |
+| `014 b6` | CCN `2103` fuel sense voltage | identical raw byte |
+| `159 b5` | PCM `2111` Fuel Level (L) | follows; ≈4 L offset vs `×0.5` at 70 L |
+| `1A7 b0:b1` | PCM `212B` Fuel Consumption L/h | **Q/128 L/h** (was /160) |
+| `1B4 b1` | CCN `2152` Compass Raw | ×2 = degrees, exact |
+| `002 b4:b5`, `b6:b7` | ABS `2151` / CCN `213E` wheel distance | left / right counters, identical raw words, 24.9 counts/m |
+| `1B2 b1` | owner-confirmed 4LO run | `02` 4H, `01` 4L, `00` in shift, `07` n/a |
+| `006 b0` bit5, `11D b0` | owner-confirmed high beams | indicator; stalk push `40`, on `20` |
+| `210 b1` | CCN `2106` IP Illumination | % × 2, exact |
+| `0EC b0`, `003 b1` bit5 | PCM `210D` A/C Compressor Output | compressor on/off, 4/4 cycles |
+| `003 b1` bits 6/7 | CCN `213F` Cruise Engaged / On | owner cruise test |
+| `006 b0` bits 6/7 | CCN `2133` Front / Rear Fog | owner fog test |
+| `015 b0`, `b1` | CCN `2134` ambient / voltage | `×0.5−40` °C, `×0.1` V |
+
+No CAN-B match was found for steering angle, yaw, lateral/longitudinal
+acceleration (ABS `2102`), the four separate wheel speeds (ABS `2101`; only the left/right distance counters in `002 b4..b7` are on CAN-B), rail pressure, MAF,
+charge-air or oil/fuel/transmission temperatures, so those stay CAN-C-only.
+Owner-confirmed afterwards: the 4WD Low shift, the ESP-off button run (699–713 s, only `003 b0` bit2 changes) and the high-beam run (`006 b0` bit5, `11D b0` `40`/`20`).
+Still open: `015 b2` (flat `0B/0C`), `11D b0` `80`,
+`159 b5` absolute scale (needs a low-tank OBD log).
+
 ## Injected but not passively observed
 
 `3DD` is a **confirmed VES-presence command** with payload
@@ -127,8 +685,12 @@ remains excluded from the 52 passively observed IDs.
 ## Important absences
 
 - No direct steering-wheel or road-wheel angle has been identified.
-- No accelerometer, pitch, roll or high-rate gyro/yaw signal has been identified.
-- `1B4 b1` is compass heading and permits only a coarse derived yaw rate.
+- No accelerometer, pitch, roll or high-rate gyro/yaw signal has been identified
+  (2026-11-04: none of ABS `2102` steering angle, yaw or acceleration correlates
+  with any CAN-B field).
+- `1B4 b1` is compass heading and permits only a coarse derived yaw rate. A
+  better derived yaw rate comes from the left/right wheel counters in `002`:
+  `yaw ≈ (v_right − v_left) / track width` (WK track ≈ 1.6 m), positive = left turn.
 - `002 b4:b7` are wheel-pulse counters, not wheel angles.
 - `1B4` carries no unavailable sentinel and does not stop at key-off: `b1=0xFF`
   is never observed across ~10 log files, and in `playback.log` the frame
@@ -136,8 +698,8 @@ remains excluded from the 52 passively observed IDs.
   (`06 85 07 00 00 00`, W/266°) straight through the `000` ignition-off
   transition and for ~1000 further lines until the capture ends. Anything
   consuming this must gate key-off on `000` or on bus silence, never on the
-  compass frame itself (whether `1B4` eventually goes quiet on true bus sleep
-  is unknown — the capture ends mid-stream).
+  compass frame itself. On true bus sleep (the RAP timeout, 2026-10-25) `1B4`
+  stops together with every other ID.
 - `159` is the mirror-image case: it does carry a real unavailable sentinel, in `b4`, and consumers must gate on it — `b4=01` means `b5=0xFF` is not a reading (let alone 100% full), true with no exceptions across every log in the repo.
 - `1B4` heading is bit-for-bit static when stopped: across all 196
   consecutive stationary (≤2 km/h) sample pairs the 500 ms heading delta was

@@ -21,9 +21,11 @@ SWD access is via a Raspberry Pi Pico running `debugprobe_on_pico.uf2` (CMSIS-DA
 - **Pin usage (from the firmware binary):** USART2 on PA2/PA3, CAN on PB8/PB9 (§7).
 - **Firmware/bootloader is recoverable non-destructively** under RDP-L1 — see §3.1.
 
-The MCU gates its **debug clock in low-power/idle**, so SWD gives `No ACK` within ~1 min. Catch
-it right after a power-cycle (connect+halt), then write `DBGMCU_CR` (`0xE0042004`) = `0x7` to
-keep the clock alive; the session is then stable.
+On entering a **low-power mode (SLEEP/STOP/STANDBY)** the core stops FCLK/HCLK and the SWD link
+drops — documented in the N32L40x User Manual §28 ("Low-power mode debug support"), so an idle box
+gives `No ACK` within ~1 min. Catch it right after a power-cycle (connect+halt), then write
+`DBG_CTRL` (alias `DBGMCU_CR`, `0xE0042004`) = `0x7` to keep FCLK/HCLK on as the manual prescribes;
+the session is then stable.
 
 ---
 
@@ -177,10 +179,10 @@ Download Tool needs a **CMSIS-DAP v1 (HID)** probe and will NOT see the v2 Pico 
 ### 4.1 Live-debug procedure (works around the low-power debug-clock gating)
 
 1. pyOCD target override `-t cortex_m` (no N32 pack needed just to attach/read/halt).
-2. The MCU gates the debug clock when idle → `No ACK` within ~1 min. **Power-cycle the box
-   and connect+halt in a tight retry loop** to catch it awake.
-3. On first halt, write **`DBGMCU_CR` (`0xE0042004`) = `0x7`** (DBG_SLEEP|DBG_STOP|DBG_STANDBY).
-   The session is then stable and reconnects reliably.
+2. Low-power modes drop the SWD link (N32L40x UM §28) → `No ACK` within ~1 min of idle.
+   **Power-cycle the box and connect+halt in a tight retry loop** to catch it awake.
+3. On first halt, write **`DBG_CTRL` (alias `DBGMCU_CR`, `0xE0042004`) = `0x7`**
+   (STDBY|STOP|SLEEP) to keep FCLK/HCLK on. The session is then stable and reconnects reliably.
 
 ### Toolchain
 

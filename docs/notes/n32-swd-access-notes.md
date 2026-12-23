@@ -14,12 +14,14 @@ box nRST->GP1, box SWDCLK->GP2, box SWDIO->GP3, GND->GND. Box on its own PSU;
 do NOT also feed Pico 3V3. pyocd target override: `-t cortex_m` (no N32 pack
 exists anywhere - Keil index has zero Nationstech vendors).
 
-**Gotcha 1 - it sleeps.** The N32L40x gates the debug clock when idle, so SWD
-gives `No ACK` within ~1 min of the last activity. A plain connect catches it
-only right after power-up. Fix: a tight connect+halt retry loop while
-power-cycling the box; the instant it halts, write `DBGMCU_CR` (0xE0042004) =
-0x7 (DBG_SLEEP|DBG_STOP|DBG_STANDBY). After that the session is stable and
-reconnects reliably. pyocd default connect halts the core, which also stops it
+**Gotcha 1 - low-power modes drop the link.** Documented behaviour (N32L40x User
+Manual §28, "Low-power mode debug support"): on SLEEP/STOP/STANDBY the core stops
+FCLK/HCLK and SWD is lost, so an idle box gives `No ACK` within ~1 min of the last
+activity. A plain connect catches it only right after power-up. Fix (the one the
+manual prescribes): a tight connect+halt retry loop while power-cycling the box; the
+instant it halts, write `DBG_CTRL` (alias `DBGMCU_CR`, 0xE0042000+0x04 = 0xE0042004)
+= 0x7 (STDBY|STOP|SLEEP) to keep FCLK/HCLK running. After that the session is stable
+and reconnects reliably. pyocd default connect halts the core, which also stops it
 executing WFI.
 
 **Gotcha 2 - flash is RDP-locked.** With a good session, flash

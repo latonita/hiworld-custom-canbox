@@ -36,6 +36,9 @@ Source: `jeep-can-b-logs`, reference log
 
 Observed sequence: `006 b1` = `00` → (ACC) `20`,`22` → (crank) `20` → (run) `22` → (key-off) `22` … → (door / 600 s) `02`,`00`.
 
+
+> **Note (CAN-B decode, 2026-11-04).** `0x006 b5:b6` is the accessory/RAP delay in seconds, big-endian (`02 58` = 0x0258 = 600), mirroring CCN KWP `21 33`; `b3` is the approach-light time (s) and `b4` the headlamp off-delay (s). The firmware could read the timeout from `b5:b6` instead of assuming 600 s; the spec below keeps the 600 s description unchanged. A door opened with the key still **in** at ACC leaves `006 b1` at `22` (RAP unaffected), so the door-open end condition applies only with the key out. Also: `006 b0` is the lamp byte (`18` = low beam, not idle).
+
 ## New rule
 
 ```

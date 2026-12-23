@@ -34,6 +34,7 @@ Applies to the rebuilt Hiworld JPF2 app (Nations N32L406) in this repo, with `cf
   - id **0x000** byte 0, the ignition ladder: `00` wake/uninit, `01` OFF, `63` ACC, `85` RUN, `A9` CRANK.
   - id **0x006** byte 1 bit 1 (`0x02`), Retained Accessory Power from the body module: set at ACC,
     clear during crank, held after key-off, cleared by a door opening or 600 s after OFF.
+  - Note (CAN-B decode, 2026-11-04): the 600 s is broadcast in `0x006 b5:b6` (seconds, `02 58`), so it could be read instead of hard-coded; a door opened with the key still in leaves RAP set. Rule unchanged.
 - Rule (`app/logic/can_decode_shared.hpp`, `recomputeAcc()`):
   `accOn = (ignOn && ignFresh) || (rapOn && rapFresh)`, `fresh` = frame seen within `cfg::kAccStaleMs`
   (1000 ms, on `ram::app().sched.counter`). State is `accIgnOn/accRapOn/accIgnSeenMs/accRapSeenMs` in `ram::AppRam`.

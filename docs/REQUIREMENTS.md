@@ -314,6 +314,8 @@ a field for none of them. A jeep build therefore adds eight commands of its own 
 | **FR-140** | `0xBC` shall have **no validity bit**: the `0xB0` mask is full (FR-127) and a second mask byte is a length change to a shipped command. `0xFFFF` is the only "absent" signal and the consumer shall treat it as absent. Fuel flow shall be its own function (`customFuelFlow()`), not folded into `customFuel()` (`0x159`), and `0x1A7` shall not alter `0xB8` or the `0xB0` mask. | `docs/CUSTOM-TX-SPEC.md` §10.4; test `flow_has_no_validity_bit_and_leaves_fuel_level_alone` |
 | **FR-141** | The firmware shall publish the **rate only**. Trip litres, consumption and range remain radio-side (`sum(value x 1 s)`); the `0xB8` range field stays parked at `0xFFFF`, because the box keeps no history and the `/160` divisor is not yet verified at the pump. | `kRangeNoSource` in `app/logic/custom_tx.cpp`; `docs/CUSTOM-TX-SPEC.md` §10.7 |
 
+> **Note on FR-137 (CAN-B decode, 2026-11-04).** The measured fuel-flow divisor is `L/h = Q / 128` (PCM KWP `212B`, r = 0.999), not 160; `Q/160` under-reads by 20 %. FR-137 is unchanged (requirement and design decision); the correction is recorded in `docs/CUSTOM-TX-SPEC.md` §10 and `docs/JEEP-WK-CAN-ID-byte-map.md`.
+
 > **The TX budget is a requirement, not an observation.** Fifteen slots at one frame per
 > 48 ms is 720 ms worst case between two sends of the same signal and a 15 × 720 ms = 10.8 s
 > idle keep-alive — inside the consumer's 15 s staleness check with five slots of headroom.

@@ -63,7 +63,8 @@ KEY1=`0x45670123`, KEY2=`0xCDEF89AB`.
 0. **Before anything:** re-run the bootloader dumper (`hiworld/dumper/dumper2.s` via IAP) and
    confirm sha256 is still `60c8a757be2e559c09bf30ea0a973766cf9251e8e3c0d2fab8f1412cda528fe0`.
    The mass erase destroys the only other copy. Also keep `parampage_0x0801F800_2k.bin`.
-1. Connect + halt retry loop while power-cycling; write `DBGMCU_CR` (0xE0042004) = 0x7.
+1. Connect + halt retry loop while power-cycling; write `DBG_CTRL` (alias `DBGMCU_CR`, 0xE0042004)
+   = 0x7 to keep FCLK/HCLK on in low-power modes (N32L40x UM §28).
 2. HSI on: `RCC_CTRL |= 1`, wait `RCC_CTRL & 2`.
 3. Unlock: KEY1, KEY2 → `FLASH_KEY`; KEY1, KEY2 → `FLASH_OPTKEY`; check `CTRL.OPTWE`=1.
 4. Erase option page: `CTRL |= OPTER`; `CTRL |= START`; wait BUSY=0; `CTRL &= ~OPTER`.

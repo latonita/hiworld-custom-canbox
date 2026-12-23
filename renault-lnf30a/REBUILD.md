@@ -1,88 +1,82 @@
-# Renault LNF30A — byte-identical rebuild
+# Renault LNF30A — functional-equivalent rebuild
 
-Goal: source that compiles to a **byte-identical** `2782-H1N4LNF30A-230427.app.bin`, shipped as `.iap`
-through the stock IAP bootloader — the same approach as the Jeep `H1N4JPF20A` rebuild one directory up.
-The spec is [`ANALYSIS.md`](ANALYSIS.md) (CAN decode, UART, scheduler, data tables, dead code).
+A GCC/C++ reconstruction of the `2782-H1N4LNF30A-230427.app.bin` Renault Mégane Hiworld canbox APP
+(Nations N32L406, Cortex-M4F), shipped as `.iap` through the stock IAP bootloader — the same approach
+and standard as the Jeep `H1N4JPF20A` rebuild one directory up. The spec is [`ANALYSIS.md`](ANALYSIS.md).
 
-This box shares the **H1N4 BSP** with the Jeep: the driver library at `0x080033CC–0x08007457` is the
-Jeep library shifted by exactly `+0x28`, instruction-for-instruction. So most of the image is *reused*,
-not rewritten.
+## Goal: functional-equivalent, NOT byte-identical to the vendor image
 
-## Status (2026-12-23)
+The stock image was built with **Keil armcc/armlink**, not GCC: it carries the ARM C-library start-up
+(`__main`/`__scatterload`/`__rt_entry`), armcc-style literal reloads, and `nop` landing pads. GCC cannot
+reproduce that code body byte-for-byte, and no armcc is available here (the app is 51 KB, over Keil
+MDK-Lite's 32 KB link cap). This is the **same limit the Jeep rebuild documents** for itself
+(`../app/REBUILD.md` §7: *"a full byte match is unrealistic … target functional equivalence for the
+rest"*) — its GCC build is not byte-identical to Jeep stock either.
 
-| Phase | State |
+So the target, like the Jeep's, is:
+- **Byte-exact** for the address-constrained preamble/veneers (`0x08002000..0x08002209`) — enforced by
+  `tools/verify_preamble.py` on every build.
+- **Functionally equivalent** everywhere else — the rebuilt code produces the same CAN/UART behaviour and
+  the same RAM evolution as the stock machine code, verified by emulation (see `test/emu/`).
+
+## Status (2026-12-23) — builds, links, verifies
+
+| Item | State |
 |---|---|
-| Ghidra RE + naming (263 funcs) | **done**, saved |
-| Decode of everything (jump tables, data tables, dead code) | **done** — `ANALYSIS.md` + Appendix A |
-| Tree scaffold (build system, HAL, linker, startup, services, reference) | **done** (this commit) |
-| `app_config.hpp` (LNF30A identity/protocol) | **done** |
-| `crt0.S` regenerated for the Renault preamble | **todo** (see below) |
-| `ram_map.hpp` (S/T blocks, rings, param) | **todo** |
-| Dialect: `main_loop`, CAN decode ×3, UART 5A A5, keypad, param | **todo** — the bulk |
-| Build + diff-to-converge vs the reference image | **todo** |
+| Ghidra RE + decode (jump tables, data tables, dead code) | **done** — `ANALYSIS.md` + Appendix A/B |
+| `crt0.S` regenerated from the Renault image (6 real ISRs, correct trap codes) | **done**, byte-exact preamble |
+| `app_config.hpp`, `ram_map.hpp` (Jeep `AppRam` + Renault absolute blocks `ram_blocks.hpp`) | **done** |
+| CAN subsystem (driver + 3-platform decode + ISR) | **done**, emulation-verified (15,609 runs, 0 diff) |
+| UART dialect (5A A5 framing, RX dispatch, TX scheduler, 0x6F settings, sequences) | **done**, emulation-verified (~65k cases, 0 diff) |
+| Core (startup, main loop/scheduler, interrupts, param 0x60, keypad, board, power) | **done**, emulation-verified (24 tests, 0 diff) |
+| **Full-tree build + link** | **PASS** — `build/jeep/app.bin` 24,224 B; preamble PASS; 0 integration issues |
+| RAM overlap fix (`g_appRam` moved above the stock map to `0x20003028`) | **done** |
+| On-hardware / bench validation | **pending** (needs the unit + FTDI/nRST rig) |
+| `.iap` packaging | **pending** (needs a box-record-0 template / the stock `.iap`) |
 
-The foundation is reused from the Jeep and is proven to produce byte-identical output; the remaining work
-is the LNF30A **dialect** and then the iterative diff/converge loop.
+Build it: `python tools/build.py` (native GCC) or `../build-docker.ps1`. Verification harnesses and
+results are in `test/emu/` (`README.md` there).
 
 ## Tree layout
 
 ```
 renault-lnf30a/
-  ANALYSIS.md            the spec (authority for every byte of the dialect)
+  ANALYSIS.md            the spec (authority); Appendix A = tables, Appendix B = rebuild corrections
   REBUILD.md             this file
-  reference/
-    2782-H1N4LNF30A-230427.app.bin   the target image (diff against this)
-  tools/                 build.py, verify_preamble.py, iaptool.py, iap_upload.py, generate/
+  reference/             the stock .app.bin + the shared bootloader (diff/regen inputs)
+  tools/                 build.py, verify_preamble.py, check_stubs.py, diff_bin.py, generate/, funcmap.tsv
+  test/emu/              functional-equivalence emulation harnesses + results
   app/
-    linker/app.ld        shared, unchanged
-    startup/crt0.S       REGENERATE for the Renault preamble (see below), startup.c
-    hal/                 shared BSP drivers (reused from the Jeep, +0x28 identical)
-    include/app_config.hpp (LNF30A), ram_map.hpp (todo), n32l406_hw.h
-    services/            scheduler, soft_clock, soft_timer, bytes, power, app_state (reused)
-    logic/               the dialect — NEW, written against ANALYSIS.md
+    linker/app.ld        SRAM_APP moved to 0x20003028 (above the stock fixed RAM map)
+    startup/crt0.S        regenerated for the Renault preamble; startup.c (stock scatter + .data/.bss)
+    hal/                 shared BSP drivers (reused from the Jeep, +0x28 identical in the stock images)
+    include/             app_config.hpp, ram_map.hpp, ram_blocks.hpp, n32l406_hw.h
+    services/            can_bus, head_unit, param_store, board_io, power, + reused scheduler/soft_clock/
+                         soft_timer/bytes/app_state
+    logic/               can_decode, settings, periodic_tx, keypad, main_loop, interrupts(+_can/_uart),
+                         misc_helpers
 ```
 
-## What is reused from the Jeep (do not rewrite)
+## RAM model
 
-- **Build system** `tools/build.py` (+ `verify_preamble.py`, `iaptool.py`, `iap_upload.py`). xPack GCC
-  15.2.1 via `../build-docker.ps1` for byte-identical bytes; native `D:/IDE/arm-none-eabi-gcc` for dev.
-- **HAL** `app/hal/*` — the `+0x28` library. Several dead-but-present helpers (`memset`, bitfield
-  extract, ASCII parsers, the CAN TX2-ring pair at `0x0800B150`–`B477`) are **byte-identical to the Jeep**
-  (ANALYSIS.md A.4); keep them and link **without** `--gc-sections` on those units so they stay in the image.
-- **Linker** `app/linker/app.ld`, **startup.c**, and the decode-independent **services**.
+The dialect references the stock absolute SRAM addresses (literal pools) via `ram_blocks.hpp`; the
+reused Jeep BSP services keep their state in the linker-placed `ram::AppRam` (`g_appRam`), which is moved
+to `0x20003028+` so it does not collide with the stock fixed map (`0x20001000..0x20003028`). `startup.c`
+reproduces the stock scatter (RLE + two zero-fills) for the fixed region **and** zeroes the relocated
+`.bss`. Because the goal is functional-equivalence, `g_appRam` need not sit at stock addresses — only be
+internally consistent, which the core emulation tests confirm.
 
-## What is new (the dialect, from ANALYSIS.md)
+## Remaining work
 
-1. `crt0.S` — regenerate from *this* image. `tools/generate/gen_crt0.py` reads the bootloader vector
-   table + the stock app for veneer targets/trap codes. Point it at `reference/2782-H1N4LNF30A-230427.app.bin`
-   and the Renault trap fn (`fatal_error_reset` @ `0x08002E68`, vs the Jeep's `0x08002E64`). The 59 veneer
-   slots stay at `0x0800202A..0x08002201`, entry at `0x08002202` (verified identical addresses).
-2. `ram_map.hpp` — the S-block (`0x2000167A`), T-block (`0x200025CC`), the 100×16 CAN/UART rings, the
-   0x60-byte param store, scheduler counters. Addresses in ANALYSIS.md §3.
-3. `logic/main_loop` — init order + 8 ms / 1024 ms tasks + bus state machine + sleep (§4).
-4. `logic/can_decode` — the three platform dispatchers (§6.2–6.4) and `ProcessCanDecodedState`, with the
-   quirks in §6.6 and the radar/0x63D tables in Appendix A.2/A.4.
-5. `logic/can_tx` + `logic/uart` — the 5A A5 parser/dispatcher (§5.1), the TX scheduler and the TX/RX
-   tables (Appendix A.3), the `0x6F` settings handler (Appendix A.1), the frame templates.
-6. `services/param_store` — 0x60-byte variant (§4.5).
-
-## Build / converge loop
-
-```
-python tools/build.py                 # compile + link + objcopy + verify preamble (native)
-../build-docker.ps1                    # byte-identical bytes (pinned xPack GCC 15.2.1)
-python tools/diff_bin.py build/app.bin reference/2782-H1N4LNF30A-230427.app.bin   # (to add)
-```
-
-Reconstruct a subsystem → build → diff the `.bin` against the reference → fix the first divergence →
-repeat. The preamble/veneer layout and the HAL converge first (they are reused); the dialect converges
-region by region. The box is only flashed on the bench (FTDI@COM17 + Pico nRST) after the image matches,
-and **never** the bootloader.
+1. **Bench validation** on the unit (FTDI@COM17 + Pico nRST): flash the `.iap`, confirm boot handshake,
+   CAN decode, UART frames, sleep/wake. Only after the owner's OK — never flash the bootloader.
+2. **`.iap` packaging**: `tools/iaptool.py pack` needs a box record-0 (magic + key). Supply the stock
+   Renault `.iap` as the template (set `REF_IAP`), or dump one from the box.
+3. Optionally fold the per-function emulation harnesses into one reproducible suite under `test/emu/`.
 
 ## Hard constraints (same as the Jeep — see ../CLAUDE.md)
 
 - Never touch the bootloader `0x08000000–0x08001FFF`. App is `0x08002000+`; param page `0x0801F800` is the
   only flash written at runtime.
 - The preamble is address-constrained: 59 veneers at `0x0800202A..0x08002201`, entry at `0x08002202`.
-- The five IRQ handlers + `fatal_error_reset` are an ABI (exact `extern "C"` spelling).
-- No `.init_array`; all state in `ram::AppRam` (`.bss`).
+- The six real IRQ handlers + `fatal_error_reset` are an ABI (exact `extern "C"` spelling).

@@ -1,88 +1,130 @@
 /* ============================================================================
- * app/startup/startup.c  --  GCC-native replacement for the ARM C-library
- * __main / __scatterload / __rt_entry chain that the stock image runs.
+ * app/startup/startup.c -- C equivalent of the ARM C-library start-up that the
+ * stock LNF30A image runs (__main / __scatterload / __rt_entry).
  *
- * Stock path (reference image):
+ * Stock path:
  *     0x08002202 veneer -> __main @0x08002400
- *                            __scatterload over Region$$Table @0x08009F8C
- *                          -> __rt_entry @0x0800200c
- *                            -> call_main @0x0800220a -> main_loop
- *
+ *                            __scatterload over Region$$Table @0x0800E8A0
+ *                          -> __rt_entry @0x0800200C
+ *                            -> call_main @0x0800220A -> main @0x0800B478
  * Our path:
- *     0x08002202 veneer -> _start_c -> (RAM init) -> main_loop
+ *     0x08002202 veneer -> _start_c -> (the same table) -> main
  *
- * ---- THE RAM INIT THIS MUST REPRODUCE -------------------------------------
- * Decoded from the stock scatter table itself (Region$$Table @0x08009F8C ->
- * three 16-byte {src,dst,size,fn} entries; fn 0x08002478 is
- * __scatterload_zeroinit, fn 0x0800243C is __scatterload_decompress):
+ * The stock routines at 0x08002400..0x08002493 are not compiled application
+ * code: they are hand-written assembly out of the ARM Compiler runtime library
+ * (register use such as r10/r11 as table cursors is not a C calling
+ * convention). This file reproduces their EFFECT, not their encoding.
  *
- *   dst 0x20000000  size 0x0600  zero-init   the stack region
- *   dst 0x20001000  size 0x01D0  decompress  RW data
- *   dst 0x200011D0  size 0x1E58  zero-init   -> ends at 0x20003028
+ * ---- THE TABLE @0x0800E8A0, three {src, dst, size, fn} entries -------------
+ *   0x0800E8D0 -> 0x20001000  0x028C  RLE decompress  RW data
+ *   0x0800101C -> 0x20000000  0x0600  zero            the stack region
+ *   0x0800E8DC -> 0x2000128C  0x1D9C  zero            ends at 0x20003028
+ * The src of a zero-fill entry is never read; 0x0800101C (inside the
+ * bootloader) is simply what the stock linker left there.
  *
- * Decompressing that 0x1D0 RW block yields 464 bytes that are ALL ZERO except
- * three bytes at 0x200010DD..DF, which together with the zero at 0x200010DC
- * form the word:
- *
- *     *(uint32_t *)0x200010DC = 0x03D09000 = 64000000
- *
- * i.e. g_boot_sysclk_hz (CMSIS SystemCoreClock) = 64 MHz -- an independent
- * confirmation of the HSE 16 MHz -> PLL -> 64 MHz tree the bootloader sets up.
- *
- * So the whole of this firmware's initialised data is that single word, and
- * correct RAM init is: zero 0x20001000..0x20003028, then write SystemCoreClock.
- *
- * NOTE on the stack region: the stock table zero-inits 0x20000000..0x20000600,
- * but we deliberately do NOT. We are *running on* that stack (the bootloader
- * left MSP = 0x20000600 and it grows down), so zeroing it would clobber our own
- * frame. Zeroing stack has no semantic effect -- nothing reads uninitialised
- * stack -- so skipping it is safe and strictly less risky than reproducing
- * whatever register-only ordering lets the ARM C-lib get away with it.
- *
- * Deliberately NOT done here, matching the stock app:
- *   - no SP setup      : the bootloader already set MSP = 0x20000600
- *   - no VTOR relocate : the app runs on the bootloader's table at 0x08000000
- *   - no clock setup   : the bootloader already did HSE -> PLL -> 64 MHz
- *   - no heap          : the stock app never calls malloc
+ * DELIBERATE DEVIATION: the stack-region entry stays in the table but is
+ * skipped. The stock code can zero 0x20000000..0x20000600 because it keeps
+ * everything in registers; compiled C is running ON that stack (the bootloader
+ * left MSP = 0x20000600), so zeroing it would destroy our own frame.
  * ==========================================================================*/
 
 #include <stdint.h>
 
-/* Provided by app/linker/app.ld. These now cover ALL of the application's
- * statics, ram::g_appRam included. */
+/* Provided by app/linker/app.ld: statics the linker itself allocates. The stock
+ * RAM map below 0x20003028 is handled by the region table, not by these. */
 extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss;
 
-extern void main_loop(void);
-extern void fatal_error_reset(uint8_t code);
+extern int  main(void);                      /* 0x0800B478 logic/main_loop.cpp  */
+extern void fatal_error_reset(uint8_t code); /* 0x08002E68 logic/interrupts.cpp */
 
-/* Nothing is hand-placed any more. The application's runtime state is an
- * ordinary object (ram::g_appRam, app/services/app_state.cpp) that the linker
- * puts in .bss, so zeroing .bss below covers all of it.
- *
- * Earlier generations zeroed 0x20001000..0x20003028 by hand and wrote
- * SystemCoreClock to 0x200010DC, because they reproduced the stock firmware's
- * absolute SRAM map. Neither is needed: the only hardware constraint on SRAM is
- * the stack the bootloader set up below 0x20000600, and no rebuilt code reads
- * the SystemCoreClock shadow -- the clock tree is a compile-time constant in
- * app/include/app_config.hpp (cfg::kSysclkHz). */
+#define STACK_REGION_BASE   0x20000000U
 
+typedef void (*region_fn_t)(const volatile uint8_t *src, volatile uint8_t *dst,
+                            uint32_t size);
+
+typedef struct {
+    const volatile uint8_t *src;
+    uint32_t                dst;
+    uint32_t                size;
+    region_fn_t             fn;
+} region_t;
+
+/* 0x0800E8D0. Decodes to 0x28C zeros except the word at 0x200010DC, which is
+ * CMSIS SystemCoreClock = 0x03D09000 = 64,000,000. Padded to a word boundary,
+ * so the end of the array is the 0x0800E8DC the third table entry names. */
+static const uint8_t k_rw_data_rle[12] = {
+    0x01U, 0xDEU, 0x04U, 0xFFU, 0x90U, 0xD0U, 0x03U, 0x01U, 0xAFU, 0U, 0U, 0U
+};
+
+/* --- 0x0800243C __scatterload_decompress ---
+ * Control byte: low nibble = literal count + 1, high nibble = zero-run count
+ * + 1; a zero nibble means "the count is in the next byte" (literal first).
+ * The counts are pre-decremented, so a field of 1 means "none". */
+static void region_decompress(const volatile uint8_t *src, volatile uint8_t *dst,
+                              uint32_t size)
+{
+    volatile uint8_t *const end = dst + size;
+
+    do {
+        const uint32_t ctrl  = *src++;
+        uint32_t       lits  = ctrl & 0x0FU;
+        uint32_t       zeros = ctrl >> 4;
+
+        if (lits == 0U)
+            lits = *src++;
+        if (zeros == 0U)
+            zeros = *src++;
+
+        while (--lits != 0U)
+            *dst++ = *src++;
+        while (--zeros != 0U)
+            *dst++ = 0U;
+    } while (dst < end);
+}
+
+/* --- 0x08002478 __scatterload_zeroinit --- */
+static void region_zero(const volatile uint8_t *src, volatile uint8_t *dst,
+                        uint32_t size)
+{
+    volatile uint32_t *p = (volatile uint32_t *)dst;
+
+    (void)src;
+    for (; size != 0U; size -= 4U)
+        *p++ = 0U;
+}
+
+/* 0x0800E8A0 */
+static const region_t k_region_table[3] = {
+    { k_rw_data_rle,                       0x20001000U, 0x028CU, region_decompress },
+    { (const volatile uint8_t *)0x0800101CU, STACK_REGION_BASE, 0x0600U, region_zero },
+    { k_rw_data_rle + 12,                  0x2000128CU, 0x1D9CU, region_zero },
+};
+
+/* --- 0x08002400 --- */
 __attribute__((used))
 void _start_c(void)
 {
-    uint32_t *src, *dst;
+    const uint32_t    *src;
+    volatile uint32_t *dst;
+    uint32_t           i;
 
-    /* 1. Initialised statics: copy .data from its load address in flash.
-     *    Empty today, but it will not stay that way. */
+    /* Linker-allocated statics (none in the stock image). */
     for (src = &_sidata, dst = &_sdata; dst < &_edata; )
         *dst++ = *src++;
-    /* 2. Zero .bss. This is what clears the whole of ram::g_appRam. */
     for (dst = &_sbss; dst < &_ebss; )
-        *dst++ = 0;
+        *dst++ = 0U;
 
-    main_loop();
+    /* The stock RAM map. */
+    for (i = 0U; i < 3U; ++i) {
+        const region_t *const r = &k_region_table[i];
 
-    /* main_loop never returns. If it somehow does, take the stock exit path's
-     * end state: fatal_error_reset(100) -> WWDG reset -> back in the loader. */
+        if (r->dst != STACK_REGION_BASE)      /* see DELIBERATE DEVIATION */
+            r->fn(r->src, (volatile uint8_t *)r->dst, r->size);
+    }
+
+    (void)main();
+
+    /* main never returns. If it somehow does, reset into the loader. */
     fatal_error_reset(100);
     for (;;)
         ;

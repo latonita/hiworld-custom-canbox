@@ -64,16 +64,19 @@ NOT_A_NAME = {'if', 'for', 'while', 'switch', 'return', 'sizeof', 'defined',
               '__attribute__', 'volatile', 'const'}
 
 
-# The five veneer slots that carry REAL work in the stock image. If any of these is still
-# weak, that interrupt fires into a fatal trap instead of its handler -- the firmware is
-# broken even though it linked. Everything else in crt0.S is a stock default that is
-# SUPPOSED to stay weak (49 fatal traps + 5 bare `bx lr` stubs for unused peripherals).
+# The SIX veneer slots that carry REAL work in the stock LNF30A image (slots 29,32,37,38,47,49 --
+# read off reference/2782-H1N4LNF30A-230427.app.bin, confirmed with tools/generate/gen_crt0.py). If any
+# of these is still weak, that interrupt fires into a fatal trap instead of its handler -- the firmware
+# is broken even though it linked. Everything else in crt0.S is a stock default that is SUPPOSED to stay
+# weak (50 fatal traps + 3 bare `bx lr` stubs for unused peripherals). NOTE vs the Jeep: the Renault has
+# NO EXTI2 handler (slot 17 traps in stock, code 122) and ADDS TIM3 + EXTI15_10.
 MUST_BE_STRONG = {
-    'EXTI2_IRQHandler':    'slot 17, IRQ8  -- EXTI line 2 (PB2)',
-    'CAN_RX0_IRQHandler':  'slot 29, IRQ54 -- CAN RX FIFO0 -> RX ring',
-    'EXTI9_5_IRQHandler':  'slot 32, IRQ23 -- EXTI line 8 (PB8)',
-    'TIM2_IRQHandler':     'slot 37, IRQ28 -- 1 ms scheduler tick',
-    'USART2_IRQHandler':   'slot 47, IRQ38 -- head-unit UART',
+    'CAN_RX0_IRQHandler':   'slot 29, IRQ54 -- CAN RX FIFO0 -> RX ring',
+    'EXTI9_5_IRQHandler':   'slot 32, IRQ23 -- EXTI line 8 (PB8 CAN wake)',
+    'TIM2_IRQHandler':      'slot 37, IRQ28 -- 1 ms scheduler tick',
+    'TIM3_IRQHandler':      'slot 38, IRQ29 -- ack-only timer',
+    'USART2_IRQHandler':    'slot 47, IRQ38 -- head-unit UART',
+    'EXTI15_10_IRQHandler': 'slot 49, IRQ40 -- EXTI line 11 (PA11 ACC wake)',
 }
 
 # Weak symbols that crt0.S defines on purpose and that correctly stay weak.

@@ -52,6 +52,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "ram_blocks.hpp"  /* Renault LNF30A absolute block accessors */
 
 #include "app_config.hpp"
 

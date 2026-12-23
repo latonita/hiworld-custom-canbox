@@ -502,3 +502,49 @@ compare); the version string `"H1N4LNF30A-230427"` at `0x0800B920`.
   HAL when linked without `--gc-sections` on those objects.
 - Tiny unreachable fragments to still emit: 0x08002E2E (after `wwdg_force_reset`), a dead branch at
   0x080084E6 in `DispatchCanPlatform3`.
+
+---
+
+## Appendix B. Rebuild corrections (verified against the stock machine code)
+
+Found while reconstructing + emulating the firmware (`test/emu/`); these supersede the static reads where
+they differ. Emulation compared each rebuilt function to the stock code on identical RAM/inputs.
+
+**UART (§5 / Appendix A):**
+- `0xF2` needs `p0 == 0x10` (16), not decimal 10.
+- `0xE0` (IAP entry): stock matches the **command byte only** — any valid `E0` frame resets the box; it is
+  not a full-frame compare against `cfg::kIapResetFrame`.
+- `0x1B`: platforms 3 and 6 also require `p2 != 0`; platform 5 does not.
+- Settings `0x20/0x21/0x24`: a value > 2 still clears the field and sends.
+- Setting `0x09` second frame for value 2 is `00 20`; the shadow keeps those bytes and is saved to `param[0x10]`.
+- `0xFC` loopback replies (`p2 = FA`): stock does **not** rewrite the `5A A5` preamble — it reuses what the
+  previous frame left in the buffer.
+- `kVersionBuf` is `0x200016EE` (`S+0x74`), not `0x200016E0`. `kUartMaxPayload`: stock accepts `LEN` up to
+  **0x91** (the `0x37` in `app_config.hpp` is a Jeep value).
+- UART link block is one contiguous run `0x200013AC–0x20001678`; RX frame at `0x200015D7`, ACK queue at
+  `0x2000166D`.
+
+**CAN (§6 / Appendix A):**
+- A.2 confirmed, both asymmetric pairs (`5/85`, `6/86`).
+- `0x63E` (knob) uses its own pending flag `0x20001272`, not the `0x63D` flag `0x20001271`.
+- `0x0C2`: the steering low byte is 0 only when **not** clamped; when clamped it is `0x18` (from `0x1518`).
+- Radar converter `0x0800A0A2` takes codes 2..9 in pairs: `2/3→zone 1, 4/5→2, 6/7→3, 8/9→4`, else `0xFF`.
+- **The TX2 ring has ONE entry, not 100.** Tail fixed at 0, so enqueue always reports full; its transmit
+  hook `0x08002C0A` (`util_shl32` in Ghidra) is a stub returning 0 (the ring is effectively dead).
+- `S[0x3A]`: bit0 = a CAN frame was received; bit2 = TX is getting through (cleared after the pump is
+  blocked ~100 times).
+- `0x314`, `0x407` set no "seen" flag. `0x450` (P3) and `0x0AA` (P5) are matched but ignored.
+- Factory frames: `0x7FC` is handled only on P3; `0x7FF` on P3 and P6, not P5.
+- The "~500 tick" post-ACC TX hold-off is 500 passes of 8 ms and only runs in bus state 2; ACC-off leaves
+  state 2 on the same pass, so it likely never runs down in practice.
+
+**Core (§4):**
+- Keypad scan-timer check is effectively `(timer == 0) | 1`, so the matrix scans on **every** pass.
+- Buzzer sounds only with ACC on, and either in reverse or (sound setting on + front radar seen). "Front
+  radar seen" = `0xEA` at `0x20000F01`, which start-up never zeroes (it lives in the `0x20000600..0x20001000`
+  gap the stock scatter skips).
+- Parking-brake status line is forced low when `S[0x10]` bits 0 and 5 are both set.
+- ACC latch also drops on `S[0x0F]` bits 7/6 or `S[0]` bit 6 — not only the ~61-minute idle timeout.
+- A.4 dead helpers match the Jeep **image** but there is no Jeep **source** for them; they were written from
+  the disassembly. `0x08002000..0x08002029` is marked "unreachable filler" but holds live `__rt_entry`
+  (armcc C-library) code in stock — harmless to diverge, since our GCC start-up does not use `__rt_entry`.

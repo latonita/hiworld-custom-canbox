@@ -91,7 +91,7 @@ MEMORY
      *
      * The lower bound is real: the bootloader leaves MSP = 0x20000600 and the
      * stack grows DOWN from there, so 0x20000000..0x20000600 belongs to it. */
-    SRAM_APP (rwx) : ORIGIN = 0x20000600, LENGTH = 0x5A00  /* 0x20000600..0x20005FFF */
+    SRAM_APP (rwx) : ORIGIN = 0x20003028, LENGTH = 0x2FD8  /* 0x20003028..0x20005FFF -- ABOVE the stock fixed RAM map (0x20001000..0x20003028), which the dialect uses via reinterpret_cast; g_appRam for the reused BSP services goes here to avoid overlap */
 }
 
 /* MSP is provided by the bootloader (0x20000600). _estack is defined only for

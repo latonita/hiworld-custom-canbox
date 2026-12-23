@@ -104,8 +104,8 @@ LAYER_DIRS = [
     os.path.join('app', 'logic'),
 ]
 
-REF_IAP = 'reference/2429-H1N4JPF20A-220524.iap'
-REF_BIN = 'reference/2429-H1N4JPF20A-220524.app.bin'
+REF_IAP = 'reference/2782-H1N4LNF30A-230427.iap'
+REF_BIN = 'reference/2782-H1N4LNF30A-230427.app.bin'
 
 # The head-unit dialects this firmware can be built for. See the Protocol
 # block in app/include/app_config.hpp -- the code selects on cfg::kIsBenz, so

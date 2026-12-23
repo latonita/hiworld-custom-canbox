@@ -31,8 +31,8 @@ So the target, like the Jeep's, is:
 | Core (startup, main loop/scheduler, interrupts, param 0x60, keypad, board, power) | **done**, emulation-verified (24 tests, 0 diff) |
 | **Full-tree build + link** | **PASS** — `build/jeep/app.bin` 24,224 B; preamble PASS; 0 integration issues |
 | RAM overlap fix (`g_appRam` moved above the stock map to `0x20003028`) | **done** |
-| On-hardware / bench validation | **pending** (needs the unit + FTDI/nRST rig) |
-| `.iap` packaging | **pending** (needs a box-record-0 template / the stock `.iap`) |
+| `.iap` packaging | **done** — `build.py --pack` → `build/canupdateH1N4LNF30A-230427.iap`, round-trip IDENTICAL; header record 0 (incl. the 16-byte target tag) and key byte-match stock |
+| On-hardware / bench validation | **pending** (needs the unit + FTDI/nRST rig, owner-gated) |
 
 Build it: `python tools/build.py` (native GCC) or `../build-docker.ps1`. Verification harnesses and
 results are in `test/emu/` (`README.md` there).
@@ -68,11 +68,10 @@ internally consistent, which the core emulation tests confirm.
 
 ## Remaining work
 
-1. **Bench validation** on the unit (FTDI@COM17 + Pico nRST): flash the `.iap`, confirm boot handshake,
-   CAN decode, UART frames, sleep/wake. Only after the owner's OK — never flash the bootloader.
-2. **`.iap` packaging**: `tools/iaptool.py pack` needs a box record-0 (magic + key). Supply the stock
-   Renault `.iap` as the template (set `REF_IAP`), or dump one from the box.
-3. Optionally fold the per-function emulation harnesses into one reproducible suite under `test/emu/`.
+1. **Bench validation** on the unit (FTDI@COM17 + Pico nRST): flash `build/canupdateH1N4LNF30A-230427.iap`,
+   confirm boot handshake, CAN decode, UART frames, sleep/wake. Only after the owner's OK — never flash the
+   bootloader.
+2. Optionally fold the per-function emulation harnesses into one reproducible suite under `test/emu/`.
 
 ## Hard constraints (same as the Jeep — see ../CLAUDE.md)
 

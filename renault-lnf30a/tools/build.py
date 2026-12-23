@@ -178,6 +178,12 @@ _VERSION_RE = re.compile(
     r'inline\s+constexpr\s+char\s+kVersionString\[\]\s*=\s*"([^"]*)"\s*;\s*'
     r'#endif')
 
+# A single-protocol tree (e.g. the Renault LNF30A build) has no Benz variant, so it
+# defines the version once, with no #if/#else. Accept that plain form too, but only
+# when the two-protocol block above is absent -- never guess between two literals.
+_VERSION_RE_SINGLE = re.compile(
+    r'inline\s+constexpr\s+char\s+kVersionString\[\]\s*=\s*"([^"]*)"\s*;')
+
 
 def version_string(defines):
     """The version string the image built with `defines` will carry.
@@ -188,14 +194,19 @@ def version_string(defines):
     """
     path = os.path.join(ROOT, VERSION_HEADER)
     with open(path, encoding='utf-8') as f:
-        m = _VERSION_RE.search(f.read())
-    if not m:
-        raise SystemExit(
-            """error: cannot find the kVersionString #if/#else block in {}.
+        text = f.read()
+    m = _VERSION_RE.search(text)
+    if m:
+        benz, jeep = m.group(1), m.group(2)
+        version = benz if 'CANBOX_PROTOCOL_BENZ' in defines else jeep
+    else:
+        single = _VERSION_RE_SINGLE.search(text)
+        if not single:
+            raise SystemExit(
+                """error: cannot find kVersionString in {}.
        tools/build.py names the packed .iap after that string; update
-       _VERSION_RE there to match the new shape.""".format(VERSION_HEADER))
-    benz, jeep = m.group(1), m.group(2)
-    version = benz if 'CANBOX_PROTOCOL_BENZ' in defines else jeep
+       _VERSION_RE / _VERSION_RE_SINGLE there to match the new shape.""".format(VERSION_HEADER))
+        version = single.group(1)
     # The string becomes a filename, so it must survive being one.
     if not re.fullmatch(r'[A-Za-z0-9._-]+', version):
         raise SystemExit('error: version string %r is not safe as a filename' % version)

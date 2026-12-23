@@ -53,6 +53,8 @@ vendor/
 # ---- local / scratch -------------------------------------------------------
 scratch/
 tmp/
+# Local-only working docs (radio/amp emulation drafts etc.) — never committed.
+docs-local/
 *.log
 *.bak
 *.orig

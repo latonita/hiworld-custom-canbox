@@ -61,7 +61,7 @@ Not sent (no source on this car's bus): intake air temperature, steering angle, 
 
 | Item | State |
 |---|---|
-| Fuel-flow scale (`Q/160` = L/h) | **Not verified at the pump.** Fits idle, rated power and a 10.4 L/100 km drive replay. Treat as a rate estimate. The 2026-11-04 OBD cross-check measured `L/h = Q/128` (see `docs/CUSTOM-TX-SPEC.md` §10); the firmware still divides by 160. |
+| Fuel-flow scale (`Q/128` = L/h) | **Confirmed against the PCM** (2026-11-04 OBD cross-check vs PCM `212B`, r = 0.999), **not yet verified at the pump.** Treat as a rate estimate. The live firmware divides by 128 (telemetry-v2, since `-071126`); the superseded v1 image used `Q/160` and under-read by ~20 % (see `docs/CUSTOM-TX-SPEC.md` §10). |
 | Fuel level / litres scale | **Not verified** against a pump fill or a dipstick. |
 | Tyre corner order (LF, RF, RR, LR) | Taken from the module's reply; **not yet confirmed by a deflation test**. |
 | Spare tyre | Not read. |

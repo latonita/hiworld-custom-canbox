@@ -70,7 +70,7 @@ CAN sources are on the WK body bus (83.333 kbit/s), written as `ID bN` (id, data
 | `0xBB [0:2]` | odometer | u24, 0.1 km, `FFFFFF` = n/a | `014` b0:b2 (verbatim) |
 | `0xBD [0]` | compass sector | 0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW; `FF` = n/a | `1B4` b0 |
 | `0xBD [1:2]` | compass heading | u16 degrees 0…358, `FFFF` = n/a | `1B4` b1 × 2 |
-| `0xBC [0:1]` | fuel flow | u16, 0.1 L/h, `FFFF` = n/a; 1 s time-weighted average | `1A7` b0:b1 (Q / 16; L/h = Q / 160, unverified at the pump) |
+| `0xBC [0:1]` | fuel flow | u16, 0.1 L/h, `FFFF` = n/a; 1 s time-weighted average | `1A7` b0:b1 (deci-L/h = round(Q × 10 / 128); L/h = Q / 128, measured vs PCM, unverified at the pump) |
 
 ### Outside the UART
 

@@ -253,7 +253,7 @@ DLC 6 · 100 ms running, ~400 ms key-off
 | `b2..b5` | — | `00` | Static |
 
 - Integrate: `litres += Q×dt/(128×3600)`. Do not sum frames or multiply by RPM.
-- Box firmware: `0xBC` FLOW is the 1 s time-weighted average of this field in 0.1 L/h, `0xFFFF` = absent (`docs/CUSTOM-TX-SPEC.md` §10). The firmware still divides by 160 (see the note there); the measured divisor is 128.
+- Box firmware: `0xBC` FLOW is the 1 s time-weighted average of this field in 0.1 L/h, `0xFFFF` = absent (`docs/CUSTOM-TX-SPEC.md` §10). The firmware divides by **128** (applied in telemetry-v2, `-071126`); the superseded v1 image used 160 and under-read by 20 %.
 - 2026-11-04: PCM `212B` *Fuel Consumption* gives Q/(L/h) = 127–128.5 from idle (1.0 L/h, Q≈129) to 30 L/h, r=0.999; injection volume × RPM gives 127–128.7 in every RPM band. The old provisional divisor 160 under-read by 20 %.
 
 ### `1AC` — dash/dome dimmer wheel

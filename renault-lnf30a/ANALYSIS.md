@@ -1,41 +1,28 @@
 # Renault Mégane Hiworld canbox — `2782-H1N4LNF30A-230427` firmware analysis
 
 > **Work in progress.** Reverse-engineering notes for the Renault Mégane Hiworld canbox app, built
-> toward an eventual **byte-identical source rebuild** (same approach as the Jeep `H1N4JPF20L`
-> rebuild in this repo). This file is the human-readable summary; the authoritative function names
-> live in the Ghidra project.
+> toward an eventual **byte-identical source rebuild**. This file is the human-readable summary; the
+> authoritative function names live in the Ghidra project.
 
 ## 1. What this is
 
-- **Chip:** Nations N32L406CBL7 (Cortex-M4F, Thumb-2, little-endian), same as the Jeep canbox.
-- **Bootloader:** identical to the Jeep's (`0x08000000–0x08001FFF`, 8 KB) — the stock IAP bootloader.
+- **Chip:** Nations N32L406CBL7 (Cortex-M4F, Thumb-2, little-endian).
+- **Bootloader:** `0x08000000–0x08001FFF` (8 KB) — the stock IAP bootloader.
   Already named in Ghidra (`HandleIapProtocol`, `ProgramFlashWord`, `EraseFlashPage`,
   `InitializeUsart2`, `SendUartByte`, `ReceiveUartByte`, `InitializeSystem`, …). **Not re-analyzed.**
 - **App:** `2782-H1N4LNF30A-230427.app.bin`, 51 456 bytes, loaded at `0x08002000`. Version string
   `H1N4LNF30A-230427` at `0x0800B920`.
-  - `2782` = Hiworld model/variant; `H1N4` = the shared BSP (same HAL/source tree as the Jeep,
-    see [[n4-is-bsp-not-one-pcb]]); `LNF30A` = the car/protocol dialect token (Renault; the Jeep's is
-    `JPF20`); `230427` = build date 2023-04-27.
+  - `2782` = Hiworld model/variant; `H1N4` = the shared Hiworld BSP (HAL/source tree,
+    see [[n4-is-bsp-not-one-pcb]]); `LNF30A` = the car/protocol dialect token (Renault);
+    `230427` = build date 2023-04-27.
 - **Ghidra program:** `bootloader_0x08000000_8k.bin` (a merged bootloader+app image), base
   `0x08000000`, 292 functions total. App functions span `0x08002000–0x0800E47C` (~263 `FUN_*`).
 
-## 2. Reference: the Jeep shares this BSP
-
-The Jeep app (`H1N4JPF20A`) is the **same chip, bootloader and H1N4 BSP** and is fully decompiled and
-cleanly rebuilt in this repo:
-
-- Decompile: `reference/decompile/app/*.c` (`can.c`, `can_rx_decode.c`, `uart.c`, `tim.c`, `sys.c`,
-  `flash.c`, `gpio.c`, `rcc.c`, `adc.c`, `dma.c`, `wwdg.c`, `core.c`, `misc.c`, `util.c`).
-- Rebuild: `app/hal/*`, `app/services/*`, `app/logic/*`.
-
-The HAL/scheduler/UART-framing/CAN-ring **backbone is near-identical**; the differences that matter are
-the **car-specific CAN decode** and the **UART protocol dialect**. Naming here mirrors the rebuild.
-
-## 3. Memory map (merged image)
+## 2. Memory map (merged image)
 
 | Region | Range | Contents |
 |---|---|---|
-| Bootloader | `0x08000000–0x08001FFF` | stock IAP bootloader (shared with Jeep), named |
+| Bootloader | `0x08000000–0x08001FFF` | stock IAP bootloader, named |
 | App | `0x08002000–~0x0800E900` | `LNF30A` application (this analysis) |
 | Param page | `0x0801F800–0x0801FFFF` | runtime config (the only flash the app writes) |
 
@@ -53,15 +40,14 @@ Key RAM (SRAM `0x20000000`):
 
 ---
 
-## 4. Firmware structure: entry, scheduler, power
+## 3. Firmware structure: entry, scheduler, power
 
-### 4.1 Entry & init
+### 3.1 Entry & init
 
 The app has **no vector table of its own** — it runs on the bootloader's, whose vectors point to stubs
-at `0x0800202A–0x08002200`; the real app is entered through the veneer at `0x08002202` (identical
-constraint to the Jeep's `crt0.S`). Startup: `image_entry@0x08002000` → `call_main@0x0800220A` →
-`main_loop@0x0800B478`. Unused vectors go to `fatal_error_reset(code)` (stores the code at
-`0x20001003`, forces a WWDG reset).
+at `0x0800202A–0x08002200`; the real app is entered through the veneer at `0x08002202`. Startup:
+`image_entry@0x08002000` → `call_main@0x0800220A` → `main_loop@0x0800B478`. Unused vectors go to
+`fatal_error_reset(code)` (stores the code at `0x20001003`, forces a WWDG reset).
 
 Init order in `main_loop`: `param_page_load_0801F800` → delay 100 ms → `tim2_sched_nvic_init` →
 delay 100 ms → `wwdg_init` → `sys_soft_clock_init` → `gpio_static_init_a` → `can_bus_init_500k`
@@ -70,9 +56,9 @@ set `0x20001278 = 300`, enable IRQs.
 
 - **Clocks:** no PLL setup in the app path — it runs on the **bootloader's clock**; APB1/APB2 both /4.
   `TIM2` prescaler 7, period 4000 → **1 ms tick** (soft clock confirms).
-- **CAN:** single peripheral, 500 kbit/s, **no autobaud** (the Jeep has autobaud — a real difference).
+- **CAN:** single peripheral, 500 kbit/s, **no autobaud**.
 
-### 4.2 Scheduler
+### 3.2 Scheduler
 
 ms counter `0x20001114`; div-flags `0x20001118–0x20001121` cover /4…/2048, but **only /8 (8 ms) and
 /1024 are used**.
@@ -95,7 +81,7 @@ ISRs (6, created during analysis): `can_rx_isr@0x08002F24`, `exti9_5_isr_can_wak
 `tim2_isr_scheduler_tick@0x08002F64`, `tim3_isr_ack_only@0x08002FDE`, `usart2_isr@0x08003024`,
 `exti15_10_isr_acc_wake_reset@0x08003032`.
 
-### 4.3 Bus state machine & sleep
+### 3.3 Bus state machine & sleep
 
 State `0x20001149`: 0 sleep-request, 1 waiting, 2 active (active = `S[0].0`, the resolved ACC output).
 Timer `0x2000114A` (100 ms units): 10 s at boot, 1 s on entering state 1/2, 3 s after leaving 2; all
@@ -103,7 +89,7 @@ three RX decoders reload it to 3 s, so bus traffic delays sleep. `power_enter_st
 puts the transceiver in standby, pins in sleep config, turns off ADC/USART2/WWDG clock, enters STOP, and
 wakes on **PA11 (ACC) rising** or **PB8 (CAN RX) falling** → MCU reset (it does not resume).
 
-### 4.4 GPIO pin map
+### 3.4 GPIO pin map
 
 | Pin | Dir | Use |
 |---|---|---|
@@ -123,7 +109,7 @@ wakes on **PA11 (ACC) rising** or **PB8 (CAN RX) falling** → MCU reset (it doe
 events sent via `UartTxSendKeyFrame11`; rotary blanked ~2.4 s after ACC on. **Buzzer:** tone from
 `min(S[0x50..53,55..57])` (skips `0x54`): 4 = continuous, 3/2/0-1 = ~0.5/0.8/1.2 s, ≥5 = silent.
 
-### 4.5 Param store
+### 3.5 Param store
 
 0x60 bytes at `0x0801F800` (one byte per 32-bit word); live copy `0x200012A8`, shadow `0x20001320`;
 rewritten only on change, checked every 1024 ms. HU setting `0x1F` clears `[6]` and reloads defaults =
@@ -138,7 +124,7 @@ factory reset.
 | `[0x30..37]` | saved copy of `0x2000122C` (default 0; 7 loaded, 8 saved) |
 | `[0x38..3F]` | saved copy of `0x200017A6` (default 0; gates platform-5 CAN TX slots) |
 
-## 4.5 The "platform" model (3 / 5 / 6) — read this first
+## 3.6 The "platform" model (3 / 5 / 6) — read this first
 
 This firmware is **three canboxes in one**. At run time it detects which Renault/PSA body-CAN layout
 the car uses and routes everything through one of three variants. Detection is CAN-driven (platform 3
@@ -151,17 +137,17 @@ number is reported to the head unit in the high nibble of `S[8]`.
 
 Each platform has its **own CAN decoder and its own CAN-TX set**, and the UART `0x6F` settings map to
 different outgoing CAN IDs per platform. Signals, IDs and bit positions below are therefore grouped by
-platform. (Signal names marked **(inf)** are inferred from how the value is used or from the Jeep
-firmware; nothing is verified against a real car or log yet.)
+platform. (Signal names marked **(inf)** are inferred from how the value is used; nothing is verified
+against a real car or log yet.)
 
 Shared RAM:
 - **`S = 0x2000167A`** — the vehicle-state block (CAN decode writes it; UART TX reads it).
 - **`T = 0x200025CC`** — the source block for UART frame `0x1A` (speed/gear/rpm/steering).
 
-## 5. UART protocol to the head unit
+## 4. UART protocol to the head unit
 
 **Port:** USART2, 38400 baud. **Framing:** `5A A5 | LEN | CMD | payload[LEN] | CKS` — note this is
-`5A A5`, **not** the Jeep's `AA 55`; this firmware never parses or sends `AA 55`.
+`5A A5`; this firmware never parses or sends `AA 55`.
 - `LEN` counts payload only; RX requires `LEN < 0x92`.
 - `CKS = (LEN + CMD + Σpayload − 1) & 0xFF` (equivalently the sum including the `5A A5` magic, since
   `0x5A + 0xA5 = 0xFF`).
@@ -172,7 +158,7 @@ Shared RAM:
 - Driving tables: TX table `0x0800E608` (12 entries, 12 bytes each: `cmd,len,pad16,data*,shadow*`),
   RX table `0x0800E698` (6 entries), a second 1-entry TX table `0x0800E6E0` (cmd `0x1A`).
 
-### 5.1 Head unit → box
+### 4.1 Head unit → box
 
 Dispatcher `UartRxDispatchCommand@0x0800b5a6`; CMD **and** LEN must both match the RX table.
 
@@ -180,7 +166,7 @@ Dispatcher `UartRxDispatchCommand@0x0800b5a6`; CMD **and** LEN must both match t
 |---|---|---|
 | `0x24` | 2 | **Car type.** `p0` = type, stored at param shadow `0x200012A8+4`, fed to `car_model_apply_feature_flags`. Feature flags exist for types `12,13,15,16,18,19,1B,1C`; invalid → default `1A`. Echoed back in frame `0x26`. |
 | `0x6A` | 3 | **Request a frame:** `p1=1, p2=CMD` to send now (`UartTxSelectNextSlot`). (Asking for `1A` only sets an unused flag.) |
-| `0x6F` | 4 | **Vehicle setting:** `p0`=id, `p1`=value. Mapped to CAN TX per platform (see §5.3). |
+| `0x6F` | 4 | **Vehicle setting:** `p0`=id, `p1`=value. Mapped to CAN TX per platform (see §4.3). |
 | `0x9A` | 2 | **Language:** `p1`=1..0x29 → table `0x0800E764` → CAN `0x5BD` byte 5. |
 | `0x1B` | 4 | `p1=2` sends a one-shot CAN (`0x526` P5 / `0x318` P6 / `0x433` P3). Likely **trip reset** (inf). |
 | `0xF2` | 2 | Platform 6 only: `p0=10, p1=5/6/7/8` → CAN `0x408` byte1 = `60/80/20/40`. Meaning unknown. |
@@ -189,7 +175,7 @@ Dispatcher `UartRxDispatchCommand@0x0800b5a6`; CMD **and** LEN must both match t
 | `0xE0` | — | **IAP entry (probable):** writes `0xAA` to `0x20000FF0`, waits 200 ms, resets via WWDG. |
 | `0x81` | — | ACK only. |
 
-### 5.2 Box → head unit (state frames)
+### 4.2 Box → head unit (state frames)
 
 | CMD | LEN | Source | Content |
 |---|---|---|---|
@@ -207,7 +193,7 @@ Dispatcher `UartRxDispatchCommand@0x0800b5a6`; CMD **and** LEN must both match t
 | `0xF0` | 17 | `S+74` | Version string. |
 | `0x1A` | 12 | `T=0x200025CC` | `b0` update bits; `b1` ACC/reverse; `b2` turn/hazard; `b3-4` speed; `b5` gear `1..4=P/N/R/D` (inf); `b6-7` steering; `b9-10` rpm (CAN `0x186`). **Platforms 5 and 6 never fill speed/gear/rpm/turn** — only platform 3 does. |
 
-### 5.3 TX scheduler
+### 4.3 TX scheduler
 
 `UartRxTxService@0x0800bca2` runs every **8 TIM2 ticks (~8 ms)** from the main loop. While TX is idle:
 one queued ACK → every ~13th call (~104 ms) one table slot (a `0x6A` request first, else the next slot
@@ -221,7 +207,7 @@ Functions: `UartRxParseFrames5AA5@0x0800b7ec`, `UartRxDispatchCommand@0x0800b5a6
 `UartTxBuildFrame1A@0x0800bdc8`, `UartInitAndLoadVersion@0x0800b564`,
 `UartHandleHuSettingsPlatform3/5/6@0x0800c220/0x0800c82c/0x0800c680`.
 
-## 6. CAN reception & decode
+## 5. CAN reception & decode
 
 **Bus:** 500 kbit/s, normal mode (`can_bus_init_500k@0x08007474`), pins **PB8/PB9**, one accept-all
 mask filter into FIFO0 (IRQ 54) — all ID filtering is in software. PA6 is probably transceiver standby.
@@ -245,7 +231,7 @@ main loop 0x0800b478
 ```
 Each dispatch handles at most 20 frames per call, and only frames whose ID high-halfword is 0.
 
-### 6.1 State block `S = 0x2000167A`
+### 5.1 State block `S = 0x2000167A`
 
 | Offset | Meaning |
 |---|---|
@@ -261,7 +247,7 @@ Each dispatch handles at most 20 frames per call, and only frames whose ID high-
 | `S[12C..137]` | vehicle settings read-back |
 | `S[D,E,10..15]` | "ID seen" flags + source priority (a stronger ID suppresses the same signal from a weaker one) |
 
-### 6.2 Platform 3 — `DispatchCanPlatform3@0x08007a6c`
+### 5.2 Platform 3 — `DispatchCanPlatform3@0x08007a6c`
 
 | ID | Signal → storage |
 |---|---|
@@ -286,7 +272,7 @@ Each dispatch handles at most 20 frames per call, and only frames whose ID high-
 | `404`,`5B8`,`5CE`,`46C`,`558` | seen-flag / platform-select only |
 | `7FC`/`7FF` | factory GPIO/override tests |
 
-### 6.3 Platform 6 — `DispatchCanPlatform6@0x08008c94`
+### 5.3 Platform 6 — `DispatchCanPlatform6@0x08008c94`
 
 | ID | Signal |
 |---|---|
@@ -304,7 +290,7 @@ Each dispatch handles at most 20 frames per call, and only frames whose ID high-
 | `63E` | knob push → `S[88]`; rotation → key `0xD/0xE` |
 | `534`,`548` | seen-flag only |
 
-### 6.4 Platform 5 — `DispatchCanPlatform5@0x0800d718`
+### 5.4 Platform 5 — `DispatchCanPlatform5@0x0800d718`
 
 | ID | Signal |
 |---|---|
@@ -322,7 +308,7 @@ Each dispatch handles at most 20 frames per call, and only frames whose ID high-
 | `25E`,`337`,`418`,`46F`,`482`,`502`,`517`,`5F3` | settings read-back → `S[132]`,`S[135..137]` |
 | `0A6`,`0A7`,`43C`,`43E` | seen-flag only |
 
-### 6.5 Transmitted CAN IDs
+### 5.5 Transmitted CAN IDs
 
 All via `can_tx_enqueue@0x08007628`.
 
@@ -332,7 +318,7 @@ All via `can_tx_enqueue@0x08007628`.
 | 6 | `0x408` (every 64 ticks, camera cmd in d1), `0x318` (pulse) |
 | 5 | `0x3C7,0x526(dlc7),0x5BD,0x5C0,0x5CA,0x5E1(dlc7),0x5FB` — one slot each, gated by `S[38]` bits 0..6 |
 
-### 6.6 Vendor quirks to reproduce for byte-identity
+### 5.6 Vendor quirks to reproduce for byte-identity
 
 - `0x5C2`: `d0`→`S[49]` then `d1` overwrites the same byte; `S[4A]` never set (vendor bug).
 - `0x0C2`: steering low byte hard-coded to 0.
@@ -341,52 +327,50 @@ All via `can_tx_enqueue@0x08007628`.
   Full table in **Appendix A.2**.
 - Both `tbb` jump tables are now fully decoded — **Appendix A**.
 
-## 7. Toward a byte-identical rebuild
+## 6. Toward a byte-identical rebuild
 
-The end goal is source that compiles to a byte-identical `.app.bin` and ships as `.iap`, exactly as the
-Jeep rebuild does. Preamble and veneer constraints are identical to the Jeep's
-(`app/startup/crt0.S`, `tools/verify_preamble.py`).
+The end goal is source that compiles to a byte-identical `.app.bin` and ships as `.iap`. The preamble
+and veneer constraints are enforced by `app/startup/crt0.S` and `tools/verify_preamble.py`.
 
-**The HAL is almost free.** The driver library at `0x080033CC–0x08007457` is the **Jeep library shifted
-by exactly `+0x28`**, instruction-for-instruction (confirmed by sequence match). So the rebuild reuses
-the Jeep rebuild's `app/hal/*` and most of `app/services/*` near-verbatim; the new work is the `LNF30A`
-**dialect**: the three CAN decoders, the CAN-TX sets, and the `5A A5` UART protocol.
+**The HAL is a stock Hiworld driver library** at `0x080033CC–0x08007457`. The dialect-specific work on
+top of it is the `LNF30A` application: the three CAN decoders, the CAN-TX sets, and the `5A A5` UART
+protocol.
 
-**Differences from the Jeep to encode:**
+**Key parameters of this image:**
 
-| | Jeep `JPF20` | Renault `LNF30A` |
-|---|---|---|
-| UART magic | `AA 55` | `5A A5` |
-| CAN | autobaud | fixed 500 kbit/s |
-| Decoder | one path | **3 run-time platforms (3/5/6)** |
-| Param store | 0x20 B | 0x60 B |
-| CAN/UART rings | 50×16 | 100×16 |
-| Pins | PB12 xcvr | PA6 xcvr, PB8/PB9 CAN |
+| | Renault `LNF30A` |
+|---|---|
+| UART magic | `5A A5` |
+| CAN | fixed 500 kbit/s (no autobaud) |
+| Decoder | 3 run-time platforms (3/5/6) |
+| Param store | 0x60 B |
+| CAN/UART rings | 100×16 |
+| Pins | PA6 xcvr, PB8/PB9 CAN |
 
 **Rebuild gotchas noted during RE:**
-- Ghidra merged a few functions that are two in the Jeep export (split point at `addr − 0x28`):
+- Ghidra merged a few two-function pairs into one (split point at `addr − 0x28`):
   `0x08006028` also holds `tim_deinit`, `0x08004C1E` also holds `FLASH_OB_routineA`, `0x0800352C`
   likely holds `adc_it_config`.
 - Both `tbb` jump tables are decoded in **Appendix A**; the fixed data tables (frame templates,
   language map, UART TX/RX tables, scatter/RLE) are in **Appendix A.3** — embed them byte-for-byte.
-- Reproduce the vendor bugs/quirks in §5 and §6.6 (ring wrap-at-256, `0x5C2` double-write, `0x0C2`
+- Reproduce the vendor bugs/quirks in §4 and §5.6 (ring wrap-at-256, `0x5C2` double-write, `0x0C2`
   zeroed low byte, `0x63D` 5/85 and 6/86 anomalies) or the image won't match.
 - **Dead-but-present code must still be in the image** (Appendix A.4): ~12 functions with no caller
   (CAN TX2 ring pair, radar-zone converter + its own `tbb`, key-repeat sender, `memset`, bitfield
-  extract, ASCII parsers) plus ~7 KB of unused HAL library in the gaps. Several are **byte-identical to
-  the Jeep** image — reuse the Jeep source and link **without** dead-code elimination for those units.
+  extract, ASCII parsers) plus ~7 KB of unused HAL library in the gaps. Link **without** dead-code
+  elimination for those units.
 
-## 8. Status & confidence
+## 7. Status & confidence
 
 - **Done:** all 263 app functions named in Ghidra (0 `FUN_` left), each with a plate comment; program
   saved. Bootloader was already named and untouched.
 - **Static only.** Nothing here is verified against a real car or a CAN log. CAN IDs, bit positions and
-  storage are read from the decompile; signal *names* marked **(inf)** are inferred from usage or the
-  Jeep firmware and may be wrong.
-- **Naming style is mixed** in the Ghidra DB: the HAL/BSP uses `snake_case` (mirroring the Jeep export),
-  the CAN/UART dialect uses `PascalCase`. Cosmetic — the C++ rebuild will use its own clean names.
-- Stale Jeep-derived pointer labels (e.g. `PTR_g_can_rx_ring_head_08007a44`) are wrong here; use the
-  literal RAM addresses in §3.
+  storage are read from the decompile; signal *names* marked **(inf)** are inferred from usage and may
+  be wrong.
+- **Naming style is mixed** in the Ghidra DB: the HAL/BSP uses `snake_case`, the CAN/UART dialect uses
+  `PascalCase`. Cosmetic — the C++ rebuild will use its own clean names.
+- Stale pointer labels carried over from the merged image (e.g. `PTR_g_can_rx_ring_head_08007a44`) are
+  wrong here; use the literal RAM addresses in §2.
 
 ---
 
@@ -493,13 +477,12 @@ compare); the version string `"H1N4LNF30A-230427"` at `0x0800B920`.
   `0x08002202` is the app entry (bootloader `bl` here) → calls 0x08002400. Startup RLE/zero-fill at
   ~0x0800229C–0x08002493. → **crt0.S regenerates this exactly from the image** (`gen_crt0.py`).
 - **Dead but present (no caller found anywhere):** 0x08007546 CAN TX2-ring drain, 0x080076C4 CAN TX2-ring
-  enqueue, 0x0800A0A2 radar-zone converter (+ its own `tbb`@0x0800A0AE `11 10 0d 0c 09 08 05 04`, differs
-  from Jeep), 0x0800AFD8 key-repeat sender, 0x0800B150 `memset`, 0x0800B192 bitfield-extract,
-  0x0800B1B4/B26A/B36C/B3F4/B44E ASCII parsers. **0x0800B150 and 0x0800B192–B477 are byte-identical to the
-  Jeep image** (at 0x080085B0 / 0x080085F2–88D7); the two ring functions match too. → reuse Jeep source,
-  **no dead-code elimination** on those units.
-- **~7 KB unused HAL library** scattered in the gaps across 0x08002000–0x08007440 → comes with the Jeep
-  HAL when linked without `--gc-sections` on those objects.
+  enqueue, 0x0800A0A2 radar-zone converter (+ its own `tbb`@0x0800A0AE `11 10 0d 0c 09 08 05 04`),
+  0x0800AFD8 key-repeat sender, 0x0800B150 `memset`, 0x0800B192 bitfield-extract,
+  0x0800B1B4/B26A/B36C/B3F4/B44E ASCII parsers. These were reconstructed from the disassembly; link them
+  with **no dead-code elimination** so they stay in the image.
+- **~7 KB unused HAL library** scattered in the gaps across 0x08002000–0x08007440 → it must remain in the
+  image; link those objects without `--gc-sections`.
 - Tiny unreachable fragments to still emit: 0x08002E2E (after `wwdg_force_reset`), a dead branch at
   0x080084E6 in `DispatchCanPlatform3`.
 
@@ -510,7 +493,7 @@ compare); the version string `"H1N4LNF30A-230427"` at `0x0800B920`.
 Found while reconstructing + emulating the firmware (`test/emu/`); these supersede the static reads where
 they differ. Emulation compared each rebuilt function to the stock code on identical RAM/inputs.
 
-**UART (§5 / Appendix A):**
+**UART (§4 / Appendix A):**
 - `0xF2` needs `p0 == 0x10` (16), not decimal 10.
 - `0xE0` (IAP entry): stock matches the **command byte only** — any valid `E0` frame resets the box; it is
   not a full-frame compare against `cfg::kIapResetFrame`.
@@ -520,11 +503,11 @@ they differ. Emulation compared each rebuilt function to the stock code on ident
 - `0xFC` loopback replies (`p2 = FA`): stock does **not** rewrite the `5A A5` preamble — it reuses what the
   previous frame left in the buffer.
 - `kVersionBuf` is `0x200016EE` (`S+0x74`), not `0x200016E0`. `kUartMaxPayload`: stock accepts `LEN` up to
-  **0x91** (the `0x37` in `app_config.hpp` is a Jeep value).
+  **0x91** (the `0x37` currently in `app_config.hpp` is wrong for this image).
 - UART link block is one contiguous run `0x200013AC–0x20001678`; RX frame at `0x200015D7`, ACK queue at
   `0x2000166D`.
 
-**CAN (§6 / Appendix A):**
+**CAN (§5 / Appendix A):**
 - A.2 confirmed, both asymmetric pairs (`5/85`, `6/86`).
 - `0x63E` (knob) uses its own pending flag `0x20001272`, not the `0x63D` flag `0x20001271`.
 - `0x0C2`: the steering low byte is 0 only when **not** clamped; when clamped it is `0x18` (from `0x1518`).
@@ -538,13 +521,13 @@ they differ. Emulation compared each rebuilt function to the stock code on ident
 - The "~500 tick" post-ACC TX hold-off is 500 passes of 8 ms and only runs in bus state 2; ACC-off leaves
   state 2 on the same pass, so it likely never runs down in practice.
 
-**Core (§4):**
+**Core (§3):**
 - Keypad scan-timer check is effectively `(timer == 0) | 1`, so the matrix scans on **every** pass.
 - Buzzer sounds only with ACC on, and either in reverse or (sound setting on + front radar seen). "Front
   radar seen" = `0xEA` at `0x20000F01`, which start-up never zeroes (it lives in the `0x20000600..0x20001000`
   gap the stock scatter skips).
 - Parking-brake status line is forced low when `S[0x10]` bits 0 and 5 are both set.
 - ACC latch also drops on `S[0x0F]` bits 7/6 or `S[0]` bit 6 — not only the ~61-minute idle timeout.
-- A.4 dead helpers match the Jeep **image** but there is no Jeep **source** for them; they were written from
-  the disassembly. `0x08002000..0x08002029` is marked "unreachable filler" but holds live `__rt_entry`
-  (armcc C-library) code in stock — harmless to diverge, since our GCC start-up does not use `__rt_entry`.
+- A.4 dead helpers were written from the disassembly (no higher-level source exists for them).
+  `0x08002000..0x08002029` is marked "unreachable filler" but holds live `__rt_entry` (armcc C-library)
+  code in stock — harmless to diverge, since our GCC start-up does not use `__rt_entry`.

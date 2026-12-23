@@ -336,9 +336,10 @@ All via `can_tx_enqueue@0x08007628`.
 
 - `0x5C2`: `d0`→`S[49]` then `d1` overwrites the same byte; `S[4A]` never set (vendor bug).
 - `0x0C2`: steering low byte hard-coded to 0.
-- `0x63D`: code `5` → button `0x39` but code `0x85` → `0x31` (every other pair matches).
-- Two `tbb` jump tables Ghidra didn't recover: `0x0800C8AC` (UART `0x6F` ids 00–1A) and near
-  `0x08008F24` (CAN `0x63D` values 0–8) — decode from disassembly during the rebuild.
+- `0x63D`: the low-byte vs high-bit-set pairs are **not** symmetric — code `5`→panel `0x39` but
+  `0x85`→panel `0x31`, **and** code `6`→key `0x07` but `0x86`→key `0x03`. Every other 0..8 pair matches.
+  Full table in **Appendix A.2**.
+- Both `tbb` jump tables are now fully decoded — **Appendix A**.
 
 ## 7. Toward a byte-identical rebuild
 
@@ -366,10 +367,14 @@ the Jeep rebuild's `app/hal/*` and most of `app/services/*` near-verbatim; the n
 - Ghidra merged a few functions that are two in the Jeep export (split point at `addr − 0x28`):
   `0x08006028` also holds `tim_deinit`, `0x08004C1E` also holds `FLASH_OB_routineA`, `0x0800352C`
   likely holds `adc_it_config`.
-- Two `tbb` jump tables Ghidra didn't recover — decode from disassembly: `0x0800C8AC` (UART `0x6F`
-  ids 00–1A) and near `0x08008F24` (CAN `0x63D` 0–8).
+- Both `tbb` jump tables are decoded in **Appendix A**; the fixed data tables (frame templates,
+  language map, UART TX/RX tables, scatter/RLE) are in **Appendix A.3** — embed them byte-for-byte.
 - Reproduce the vendor bugs/quirks in §5 and §6.6 (ring wrap-at-256, `0x5C2` double-write, `0x0C2`
-  zeroed low byte, `0x63D` code-5 anomaly) or the image won't match.
+  zeroed low byte, `0x63D` 5/85 and 6/86 anomalies) or the image won't match.
+- **Dead-but-present code must still be in the image** (Appendix A.4): ~12 functions with no caller
+  (CAN TX2 ring pair, radar-zone converter + its own `tbb`, key-repeat sender, `memset`, bitfield
+  extract, ASCII parsers) plus ~7 KB of unused HAL library in the gaps. Several are **byte-identical to
+  the Jeep** image — reuse the Jeep source and link **without** dead-code elimination for those units.
 
 ## 8. Status & confidence
 
@@ -382,3 +387,118 @@ the Jeep rebuild's `app/hal/*` and most of `app/services/*` near-verbatim; the n
   the CAN/UART dialect uses `PascalCase`. Cosmetic — the C++ rebuild will use its own clean names.
 - Stale Jeep-derived pointer labels (e.g. `PTR_g_can_rx_ring_head_08007a44`) are wrong here; use the
   literal RAM addresses in §3.
+
+---
+
+## Appendix A. Decoded jump tables & fixed data tables
+
+Byte-for-byte authority for the rebuild (static analysis of `2782-H1N4LNF30A-230427.app.bin`).
+Shadow/send-state words: `5BD` = `0x20001208`/`0x20001210`, `5C0` = `0x20001214`/`0x2000121C`,
+`5FB` = `0x20001250`/`0x20001258`, `3C7` = `0x200011D8`/`0x200011E0`. "Send" = set the send-state word
+to `0xFFFF` (one-shot; shadow then resets to its default). `S = 0x2000167A`. A `0x6F` is handled only
+when all seven send-state words are `< 0x32`, else it stays pending; every id (no-ops included) ends by
+copying 8 bytes `0x200017A6 → 0x200012E0`.
+
+### A.1 UART `0x6F` settings — platform 5 (`tbb`@0x0800C8AC, target = 0x0800C8B0 + 2·b)
+
+Table bytes: `47 39 6a 84 85 86 87 a5 b6 f0 ef ee ed ec eb ea e9 e8 e7 e6 e5 e4 e3 e2 e1 e0 df` (+pad 00).
+`p1` = setting value.
+
+| id | action |
+|---|---|
+| 00 | no-op |
+| 01 | if p1≤7: `5BD[2] = table@0x0800E7B8[p1]`; send |
+| 02 | if p1≤0x14: `5BD[1] = (…&7) \| p1<<3`; send |
+| 03–06 | `5BD[0]` bits1:0 = 01 if p1 else 10; send (03–05 fall through to 06) |
+| 07 | `S[0x12E]` bits7:5 = p1&7; `5BD` & `5C0` states = `0xE000` (starts profile sequences) |
+| 08 | if p1≤3: `5BD[2] = (…&0x1F) \| {0:20,1:A0,2:60,3:40}`; send |
+| 09 | if p1≤2: `S[0x12E]` bits2:0 = p1; `5C0[0]=00`, `5C0[1]={0:20,1:10,2:00}`, state `0xF010`; then a 2nd frame `[0..1]={40 20,20 10,00 20}` |
+| 0A–11 | no-op (separate branches) |
+| 12 | `5FB[4]` bits3:2 = 01 if p1 else 11; send |
+| 13, 14 | no-op |
+| 15 | clear `5FB[2].0` & `5FB[3].7`; p1→`[3]\|=80` else `[2]\|=01`; send |
+| 16 | `5BD[7]` bits7:6 = 01 if p1 else 10; send |
+| 17, 18 | no-op |
+| 19 | p1≠0: `3C7[5]` bits7:6=10 state `0x5C00`, scheduler puts bits7:6 back to 01; p1=0 no-op |
+| 1A | box-local: `S[0x134].7 = param[7] = (p1≠0)` |
+
+Ids beyond 0x1A (already recovered by Ghidra): 1C–27 `tbb`@0x0800C8DA (12 B); 29–2E `tbh`@0x0800C8F8
+(6 halfwords); 1B/28/30–33/40/81 by compare chain. **Keep the no-ops and separate branches** for byte
+identity.
+
+### A.2 CAN `0x63D` d0 — platform 6 (`tbb`@0x08008F24, target = 0x08008F28 + 2·b)
+
+Table bytes: `0e 2c 4a 68 7f 9d cd db e9` (+pad 00). A 2nd `tbb`@0x08008F38 handles `0x81..0x88`
+(already recovered). "Panel" = `S[88]=code, S[89]=1, 0x20001271=1, timeout 0x20001270=0x14`, emitted in
+UART `0x21`. "Key" = immediate UART `0x11` with that key code.
+
+| d0 | action | d0 \| 0x80 |
+|---|---|---|
+| 0 | panel 0x2B | panel 0x2B |
+| 1 | panel 0x06 | panel 0x06 |
+| 2 | panel 0x62 | panel 0x62 |
+| 3 | toggle `S[0].4` (forced camera) | same |
+| 4 | panel 0x63 | panel 0x63 |
+| 5 | **panel 0x39** | **panel 0x31** |
+| 6 | **key 0x07** | **key 0x03** |
+| 7 | key 0x11 | key 0x11 |
+| 8 | key 0x04 | key 0x04 |
+| other | only `0x20001271 = 0` | |
+
+### A.3 Fixed data tables (frames are 8 bytes, sent in order)
+
+**5FB sequences (5 frames each):** `0x0800E6EC` (state C100, id 31), `0x0800E714` (C200, id 32),
+`0x0800E73C` (C300, id 33) — see the agent dump; e.g. E6EC = `00·8` / `00 00 06 00 00 00 00 00` /
+`00 03 06 03 1f 03 00 00` / `00 03 00 03 1f 03 00 00` / `00·8`.
+
+**5BD profile sequences** (profile = `S[0x12E]>>5`; bytes 4–7 always 00; shadow resets to
+`00 f0 00 f0 00 00 00 00`):
+- `0x0800E7C0` profile 4 (8): `41 10 00 00`,`55 10 00 f0`,`55 10 61 00`,`55 10 60 00`,`55 10 00 00`,`45 10 00 00`,`41 10 00 00`,`01 10 00 00`
+- `0x0800E800` profile 0 (7): `55 10 00 00`,`55 10 24 00`,`55 10 20 00`,`55 10 00 00`,`45 10 00 00`,`41 10 00 00`,`01 10 00 00`
+- `0x0800E838` profile 3 (7): `10 f0 00 f0`,`55 10 03 00`,`55 10 40 00`,`55 10 00 00`,`45 10 00 00`,`41 10 00 00`,`01 10 00 00`
+
+**5C0 profile sequences (2 frames; 2nd becomes the live shadow):**
+- `0x0800E870` p4: `40 24 e8 fc 00 14 e0 00` / `00 00 e0 fc 00 14 e0 00`
+- `0x0800E880` p0: `00 00 e0 fc 00 10 e0 00` / `40 24 e8 fc 00 10 e0 00`
+- `0x0800E890` p3: `40 24 e8 fc 00 04 e0 00` / `20 18 f0 fc 00 04 e0 00`
+
+**Language map `0x0800E764`** — 42 LE u16, index = `0x9A` p1 (0..0x29), low byte → `5BD[5]`:
+`12,12,5,20,26,18,43,42,10,34,27,31,17,9,21,2,45,12,37,12,36,12,46,33,12,8,24,12,38,35,47,7,3,16,12,22,23,32,29,30,40,41`
+
+**`0x0800E7B8`** (ids 01/81): `03 04 02 05 01 06 07 08`.
+
+**UART TX table `0x0800E608`** — 12 × {cmd,len,0,0,u32 data,u32 shadow}:
+`11`/0A→`S`(167A)/17B2, `12`/0A→1687/17BF, `31`/0C→16BD/17F5, `41`/0C→16CA/1802, `21`/02→1702/183A,
+`E8`/07→16E6/181E, `13`/0A→1693/17CB, `14`/0E→169D/17D5, `18`/0A→16AB/17E3, `F0`/11→16EE/1826,
+`61`/0C→17A6/18DE, `26`/02→16FF/1837. Plus a separate `0x0800E6E0` entry `1A`/0C→`T`(25CC)/25FC.
+
+**UART RX table `0x0800E698`** — 6 × same layout (both pointers equal; received-flag at dst+len):
+`24`/02→18EA, `9A`/02→18FE, `F2`/02→18F2, `1B`/04→18ED, `6A`/03→18F5, `6F`/04→18F9.
+
+**Startup scatter `0x0800E8A0`** {src,dst,size,fn}: `{E8D0,20001000,0x28C, RLE@0x0800243C}`,
+`{0x0800101C,20000000,0x600, zero@0x08002478}` (**unused source, but the odd value must be reproduced**),
+`{E8DC,2000128C,0x1D9C, zero}`. RLE `.data`@0x0800E8D0 = `01 de 04 ff 90 d0 03 01 af` → 0x28C zeros
+except `0x200010DC = 64,000,000`. `0x0800E8D9..E8FF` zero padding to image end.
+
+Misc constants the rebuild must emit: `0x0800E59C/E5AC/E5BC/E5DC` RCC prescaler tables; `0x0800E5F8`
+airflow-mode map `00 03 06 05 0b 0c 0d 0e` (all 3 dispatchers); `0x0800E600` `ff·8` (all-radar-empty
+compare); the version string `"H1N4LNF30A-230427"` at `0x0800B920`.
+
+### A.4 Live code with NO Ghidra function (must be in the image)
+
+- **Preamble `0x0800202A..0x08002209`**: 60 × 8-byte stubs (`push{r4,lr}; bl X; pop{r4,pc}`). First 59 are
+  IRQ/fault trampolines the bootloader vector table points straight at — **addresses fixed**; real
+  handlers at 0x08002112 can_rx, 0x0800212A exti9_5, 0x08002152 tim2, 0x0800215A tim3, 0x080021A2 usart2,
+  0x080021B2 exti15_10; IRQ 53/55/56 → bare `bx lr`; the rest load a fatal code (0x65..0xA4). Stub #60
+  `0x08002202` is the app entry (bootloader `bl` here) → calls 0x08002400. Startup RLE/zero-fill at
+  ~0x0800229C–0x08002493. → **crt0.S regenerates this exactly from the image** (`gen_crt0.py`).
+- **Dead but present (no caller found anywhere):** 0x08007546 CAN TX2-ring drain, 0x080076C4 CAN TX2-ring
+  enqueue, 0x0800A0A2 radar-zone converter (+ its own `tbb`@0x0800A0AE `11 10 0d 0c 09 08 05 04`, differs
+  from Jeep), 0x0800AFD8 key-repeat sender, 0x0800B150 `memset`, 0x0800B192 bitfield-extract,
+  0x0800B1B4/B26A/B36C/B3F4/B44E ASCII parsers. **0x0800B150 and 0x0800B192–B477 are byte-identical to the
+  Jeep image** (at 0x080085B0 / 0x080085F2–88D7); the two ring functions match too. → reuse Jeep source,
+  **no dead-code elimination** on those units.
+- **~7 KB unused HAL library** scattered in the gaps across 0x08002000–0x08007440 → comes with the Jeep
+  HAL when linked without `--gc-sections` on those objects.
+- Tiny unreachable fragments to still emit: 0x08002E2E (after `wwdg_force_reset`), a dead branch at
+  0x080084E6 in `DispatchCanPlatform3`.
